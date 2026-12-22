@@ -38,7 +38,7 @@ test('IPv6: exact previous values restored, including new and vanished interface
   } finally { tv.cleanup(); }
 });
 
-test('IPv6 restore survives a controller restart (state in /run)', () => {
+test('IPv6 restore survives a controller restart', () => {
   const tv = setup();
   try {
     restart(tv).handle({action: 'privacy'});
@@ -190,16 +190,19 @@ test('rollback failure leaves the TV isolated, not open, and reports it', () => 
     const ctl = restart(tv);
     ctl.handle({action: 'privacy'});
     tv.failDel = p => p === 11110;
-    assert.throws(() => ctl.handle({action: 'online'}), /Rollback incomplete/);
+    assert.throws(() => ctl.handle({action: 'online'}), /IPv4 rules could not all be removed/);
     assert.ok(tv.hasDeny(), 'final prohibit removed last, so still present');
+    assert.strictEqual(tv.getV6('wlan0'), '1', 'IPv6 stays disabled while IPv4 is not released');
     tv.failDel = null;
     ctl.tick();
     assert.strictEqual(tv.owned().length, 0, 'next tick completes the release');
+    assert.strictEqual(tv.getV6('wlan0'), '0');
+    assert.strictEqual(ctl.status().degraded, null);
   } finally { tv.cleanup(); }
 });
 
-test('recovery: normal, after a crash mid-activation, with lost state, and with a corrupt state file', () => {
-  // Crash after journaling but before all rules were added.
+test('recovery: after a crash mid-activation, with /run cleared, and with a corrupt state file', () => {
+  // Crash after journaling but before all rules were added: state proves ownership.
   let tv = setup();
   try {
     tv.failAdd = p => p === 11110;
@@ -212,26 +215,35 @@ test('recovery: normal, after a crash mid-activation, with lost state, and with 
     assert.strictEqual(tv.owned().length, 0);
   } finally { tv.cleanup(); }
 
-  // /run lost while protected: rules found by exact shape in our band.
+  // /run cleared while protected: state lives in the root directory, so
+  // ownership (and the saved IPv6 values) survive.
   tv = setup();
   try {
     restart(tv).handle({action: 'privacy'});
-    fs.unlinkSync(tv.paths.state);
-    tv.rules.push([10500, 'from all lookup 77']); // foreign rule outside our band is kept
+    fs.readdirSync(tv.paths.run).forEach(f => fs.unlinkSync(tv.paths.run + '/' + f));
+    tv.rules.push([10500, 'from all lookup 77']);
     const notes = restart(tv, {recovery: true}).recover(false);
-    assert.strictEqual(tv.owned().length, 0);
-    assert.ok(tv.rules.some(r => r[0] === 10500));
-    assert.match(notes.join(' '), /orphaned/);
-    assert.match(notes.join(' '), /restart the TV/, 'IPv6 values unknown: user told to restart');
+    assert.deepStrictEqual(tv.owned(), []);
+    assert.ok(tv.rules.some(r => r[0] === 10500), 'foreign rule kept');
+    assert.strictEqual(tv.getV6('wlan0'), '0');
+    assert.strictEqual(tv.getV6('eth0'), '1');
+    assert.deepStrictEqual(notes, []);
   } finally { tv.cleanup(); }
 
+  // Corrupt state: ownership cannot be proven, so nothing is removed; the
+  // user is told exactly what remains and that a restart clears it.
   tv = setup();
   try {
     restart(tv).handle({action: 'privacy'});
+    const before = tv.owned().length;
     fs.writeFileSync(tv.paths.state, '{not json');
     assert.throws(() => restart(tv));
-    restart(tv, {recovery: true}).recover(false);
-    assert.strictEqual(tv.owned().length, 0);
+    const notes = restart(tv, {recovery: true}).recover(false);
+    assert.strictEqual(tv.owned().length, before, 'unproven rules are not removed');
+    assert.match(notes.join(' '), /invalid/);
+    assert.match(notes.join(' '), /cannot be proven[\s\S]*NOT removed/);
+    assert.match(notes.join(' '), /restart the TV/);
+    assert.ok(fs.existsSync(tv.paths.state + '.invalid'));
   } finally { tv.cleanup(); }
 });
 
@@ -282,13 +294,16 @@ test('app removal: grace period for upgrades, then automatic uninstall', () => {
 test('upgrade from 0.1.0: legacy rules released, legacy config migrated, managed lines adopted', () => {
   const tv = setup({hosts: '127.0.0.1 localhost\n192.168.77.10 media.example.test # localmode-managed\n'});
   try {
-    // State written by 0.1.0 while privacy was active (priorities 11000-11005).
+    // State written by 0.1.0 in /run while privacy was active (priorities 11000-11005).
     [[11000, 'from all ipproto udp dport 53 prohibit'], [11001, 'from all ipproto tcp dport 53 prohibit'],
       [11002, 'from all to 192.168.77.0/24 lookup main'], [11003, 'from all to 224.0.0.0/24 lookup main'],
       [11004, 'from all to 239.255.255.250 lookup main'], [11005, 'from all prohibit']].forEach(r => tv.rules.push(r));
     tv.setV6('default', '1'); tv.setV6('wlan0', '1');
-    fs.writeFileSync(tv.paths.state, JSON.stringify({mode: 'privacy', owned: true, deadline: 0, ipv6: {default: '0', wlan0: '0', eth0: '1'}, v6Initialized: true, error: ''}));
+    fs.writeFileSync(tv.paths.legacyState, JSON.stringify({mode: 'privacy', owned: true, deadline: 0, ipv6: {default: '0', wlan0: '0', eth0: '1'}, v6Initialized: true, error: ''}));
     const ctl = restart(tv, {persistMigration: true});
+    assert.strictEqual(ctl.stateSource, 'legacy');
+    assert.ok(!fs.existsSync(tv.paths.legacyState), 'legacy state migrated into the root directory');
+    assert.strictEqual(JSON.parse(fs.readFileSync(tv.paths.state, 'utf8')).layout, 1);
     assert.deepStrictEqual(ctl.config.hosts, {'media.example.test': '192.168.77.10'}, 'adopted from hosts file');
     ctl.tick(); // in-place: legacy rules replaced by the 0.2 layout
     assert.ok(!tv.rules.some(r => r[0] >= 11000 && r[0] <= 11005));
@@ -302,11 +317,13 @@ test('upgrade from 0.1.0: legacy rules released, legacy config migrated, managed
   } finally { tv.cleanup(); }
 });
 
-test('recovery removes orphaned 0.1.0 rules but not look-alikes with public targets', () => {
+test('recovery never removes 0.1.0-shaped rules without proof of ownership', () => {
   const tv = setup();
   try {
-    tv.rules.push([11002, 'from all to 81.2.3.0/24 lookup main'], [11005, 'from all prohibit']);
-    restart(tv, {recovery: true}).recover(false);
-    assert.deepStrictEqual(tv.owned(), [[11002, 'from all to 81.2.3.0/24 lookup main']]);
+    const legacy = [[11000, 'from all ipproto udp dport 53 prohibit'], [11005, 'from all prohibit'], [11002, 'from all to 81.2.3.0/24 lookup main']];
+    legacy.forEach(r => tv.rules.push(r));
+    const notes = restart(tv, {recovery: true}).recover(false);
+    assert.deepStrictEqual(tv.owned().sort((a, b) => a[0] - b[0]), legacy.sort((a, b) => a[0] - b[0]));
+    assert.match(notes.join(' '), /priorities 11000, 11005/, 'reported (public-target look-alike not even reported)');
   } finally { tv.cleanup(); }
 });

@@ -16,6 +16,10 @@ const LEGACY = {
   11004: /^from all to 239\.255\.255\.250 lookup main$/,
   11005: /^from all prohibit$/
 };
+// Route lookups that must all be prohibited while protected (no packets sent).
+const WAN_PROBES = [['1.1.1.1'], ['8.8.8.8'],
+  ['1.1.1.1', 'ipproto', 'tcp', 'dport', '443'], ['1.1.1.1', 'ipproto', 'udp', 'dport', '443'],
+  ['8.8.8.8', 'ipproto', 'tcp', 'dport', '80'], ['8.8.8.8', 'ipproto', 'udp', 'dport', '123']];
 const fail = msg => { throw new Error(msg); };
 const has = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
 
@@ -64,10 +68,38 @@ function legacyOwned(current) {
     const t = current[k];
     const m = t !== undefined && t.match(LEGACY[k]);
     if (!m) return;
-    if (k === '11002') { const c = net.parseCidr(m[1]); if (!c || !net.isPrivateCidr(c)) return; }
+    if (k === '11002' && !privateTarget(t)) return;
     out[k] = t;
   });
   return out;
+}
+
+// Exact shapes Local Mode creates. Used to validate persisted state, so a
+// damaged or tampered state file can never name an unrelated rule.
+const SHAPES = {
+  dnsUdp: /^from all ipproto udp dport 53 prohibit$/,
+  dnsTcp: /^from all ipproto tcp dport 53 prohibit$/,
+  mdns: /^from all to 224\.0\.0\.0\/24 lookup main$/,
+  ssdp: /^from all to 239\.255\.255\.250 lookup main$/,
+  lan: /^from all to (\S+) lookup main$/,
+  deny: /^from all prohibit$/
+};
+
+function privateTarget(text) {
+  const m = text.match(SHAPES.lan);
+  const c = m && net.parseCidr(m[1].indexOf('/') < 0 ? m[1] + '/32' : m[1]);
+  return !!c && net.isPrivateCidr(c) && c.prefix >= net.MIN_PREFIX;
+}
+
+function isOwnedShape(pref, text) {
+  if (typeof pref !== 'number' || !Number.isInteger(pref) || typeof text !== 'string') return false;
+  if (pref === PREF.dnsUdp) return SHAPES.dnsUdp.test(text);
+  if (pref === PREF.dnsTcp) return SHAPES.dnsTcp.test(text);
+  if (pref === PREF.mdns) return SHAPES.mdns.test(text);
+  if (pref === PREF.ssdp) return SHAPES.ssdp.test(text);
+  if (pref >= PREF.lanFirst && pref <= PREF.lanLast) return privateTarget(text);
+  if (pref === PREF.deny) return SHAPES.deny.test(text);
+  return false;
 }
 
 // Map of pref -> text for rules this installation may touch.
@@ -163,29 +195,24 @@ function createRouting(sys) {
     return 1;
   }
 
-  // Remove v0.1.0-shaped rules when no state survives (recovery only).
-  function releaseLegacyOrphans() {
+  // Rules that *look* like Local Mode's but cannot be proven to be ours
+  // (no state from this boot). Reported only; never removed, because another
+  // tool may own an identical rule at the same priority.
+  function suspects() {
     const cur = current();
-    const legacy = legacyOwned(cur);
-    const problems = [];
-    Object.keys(legacy).map(Number).sort((a, b) => releaseRank(a) - releaseRank(b) || b - a).forEach(p => {
-      try { del(p, legacy[p]); } catch (e) { problems.push(e.message); }
-    });
-    return {removed: Object.keys(legacy).length, problems: problems};
+    return Object.keys(cur).map(Number).filter(p =>
+      (p >= PREF.dnsUdp && p <= PREF.deny && isOwnedShape(p, cur[p])) || (p >= 11000 && p <= 11005 && has(legacyOwned(cur), p))
+    ).map(p => ({pref: p, text: cur[p]}));
   }
 
-  // Remove v0.2.0-shaped rules in our band when state was lost.
-  function releaseOrphans() {
-    const cur = current();
-    const problems = [];
-    let removed = 0;
-    const known = text => /^from all (ipproto (udp|tcp) dport 53 prohibit|to \S+ lookup main|prohibit)$/.test(text);
-    Object.keys(cur).map(Number).filter(p => p >= PREF.dnsUdp && p <= PREF.deny && known(cur[p]))
-      .sort((a, b) => releaseRank(a) - releaseRank(b) || b - a).forEach(p => {
-        try { del(p, cur[p]); removed++; } catch (e) { problems.push(e.message); }
-      });
-    const legacy = releaseLegacyOrphans();
-    return {removed: removed + legacy.removed, problems: problems.concat(legacy.problems)};
+  // Only route types that keep traffic on the TV are acceptable in the
+  // `local` table, which priority 0 consults before any Local Mode rule.
+  function localTableProblems() {
+    const r = ipTry(['-4', 'route', 'show', 'table', 'local']);
+    if (!r.ok) return ['local routing table unreadable'];
+    return r.out.split('\n').map(l => l.trim()).filter(Boolean)
+      .filter(l => !/^(local|broadcast|multicast) /.test(l))
+      .map(l => 'unexpected local-table route: ' + l.slice(0, 80));
   }
 
   function denied(args) {
@@ -196,11 +223,23 @@ function createRouting(sys) {
   // Read-only verification through kernel route lookups. No packets are sent.
   function probe(desired, lan, ipv6) {
     const d = {rules: false, ipv4: false, dns: false, ipv6: false, lan: false, lanDetail: []};
+    d.foreign = [];
     try {
+      // The whole table must be exactly the firmware defaults plus our rules:
+      // a foreign rule (fwmark, uidrange, iif, ipproto, other table...) may
+      // allow traffic that the route-lookup probes below cannot see.
       const cur = current();
-      d.rules = desired.every(r => cur[r.pref] === r.text);
-    } catch (e) { d.rules = false; }
-    d.ipv4 = denied(['-4', 'route', 'get', '1.1.1.1']) && denied(['-4', 'route', 'get', '8.8.8.8']);
+      const want = {};
+      desired.forEach(r => { want[r.pref] = r.text; });
+      Object.keys(cur).forEach(k => {
+        if (BASE[k] === cur[k] || want[k] === cur[k]) return;
+        d.foreign.push('rule ' + k + ': ' + cur[k]);
+      });
+      Object.keys(BASE).forEach(k => { if (cur[k] !== BASE[k]) d.foreign.push('default rule ' + k + ' changed'); });
+      d.foreign = d.foreign.concat(localTableProblems());
+      d.rules = desired.every(r => cur[r.pref] === r.text) && d.foreign.length === 0;
+    } catch (e) { d.rules = false; d.foreign.push(e.message); }
+    d.ipv4 = WAN_PROBES.every(t => denied(['-4', 'route', 'get', t[0]].concat(t.slice(1))));
     const dnsTarget = (lan.filter(c => c.auto)[0] || {}).probe || '1.1.1.1';
     d.dns = denied(['-4', 'route', 'get', dnsTarget, 'ipproto', 'udp', 'dport', '53']) &&
       denied(['-4', 'route', 'get', dnsTarget, 'ipproto', 'tcp', 'dport', '53']);
@@ -216,7 +255,7 @@ function createRouting(sys) {
     return d;
   }
 
-  return {current, reconcile, release, releaseOrphans, probe};
+  return {current, reconcile, release, suspects, probe};
 }
 
-module.exports = {PREF, MAX_LAN, BASE, LEGACY, normalize, parseRules, buildRules, legacyOwned, ownedMap, checkRules, createRouting};
+module.exports = {PREF, MAX_LAN, BASE, LEGACY, WAN_PROBES, normalize, parseRules, buildRules, legacyOwned, ownedMap, checkRules, isOwnedShape, createRouting};

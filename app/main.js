@@ -50,18 +50,28 @@ function renderLan(lan){
   if(rejected.length)text+=' Not allowed automatically: '+rejected.map(function(r){return r.cidr+' ('+r.reason+')';}).join(', ')+'.';
   $('lan-detail').textContent=text;
 }
+var DEGRADED={rollback:'Rollback incomplete',release:'Release incomplete',reactivation:'Privacy not restored',recovery:'Recovery incomplete'};
 function render(data){
   current=data;var klass='neutral',title='Internet access available',note='Privacy mode is off.';
   if(data.mode==='privacy'){
     if(data.verified){klass='good';title='Privacy active';note=data.checks.lan?'WAN routing blocked · Local network reachable.':'WAN routing blocked · Local network route unavailable.';}
     else{klass='bad';title='Protection not verified';note='Check the warning below before relying on isolation.';}
   }else if(data.mode==='maintenance'){klass='warn';title='Maintenance · '+time(data.remaining);note='Privacy will automatically resume.';}
+  var d=data.degraded;
+  if(d){
+    klass='bad';
+    title=DEGRADED[d.kind]||'Problem detected';
+    note=(d.ipv4Released?'IPv4 released':'IPv4 partly blocked')+' · '+(d.ipv6Restored?'IPv6 restored':'IPv6 still off')+' · auto-retry '+d.attempts;
+  }
   $('state').className='state '+klass;$('state-title').textContent=title;$('state-note').textContent=note;
   var c=data.checks||{};
   check('ipv4',c.ipv4,false);check('ipv6',c.ipv6,false);check('dns',c.dns,false);check('lan',c.lan,true);
   renderLan(data.lan||{});
   renderHosts(data.hosts||{});
   var warn=[data.networkError,data.hostError].concat(data.hostWarnings||[]);
+  if(d)warn.unshift(d.error+' If this persists, run recovery over SSH or restart the TV.');
+  if((data.foreignRouting||[]).length)warn.unshift('Other routing rules may bypass protection: '+data.foreignRouting.join('; '));
+  if((data.unownedRules||[]).length)warn.unshift('Leftover rules that look like Local Mode\'s were found but are not owned by it; restart the TV to clear them.');
   if(data.supported===false)warn.unshift('Unsupported on this TV: '+(data.unsupportedReasons||[]).join(' '));
   if(data.version&&data.serviceVersion&&data.version!==data.serviceVersion)warn.unshift('Controller '+data.version+' differs from app '+data.serviceVersion+'. Run setup.sh again to finish the upgrade.');
   warn=warn.filter(Boolean);

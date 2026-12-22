@@ -20,7 +20,9 @@ const DEFAULT_PATHS = {
   lunaSend: '/usr/bin/luna-send',
   uptime: '/proc/uptime',
   osRelease: '/proc/sys/kernel/osrelease',
-  iptablesNames: '/proc/net/ip_tables_names'
+  iptablesNames: '/proc/net/ip_tables_names',
+  bootId: '/proc/sys/kernel/random/boot_id',
+  proc: '/proc'
 };
 
 function derive(paths) {
@@ -28,11 +30,24 @@ function derive(paths) {
   p.sock = p.sock || p.run + '/control.sock';
   p.boot = p.boot || p.root + '/boot.sh';
   p.config = p.config || p.root + '/config.json';
-  p.state = p.state || p.run + '/state.json';
+  // Runtime state lives in the root-only directory (see store.js); older
+  // builds kept it in /run, which is read once for migration.
+  p.state = p.state || p.root + '/state.json';
+  p.legacyState = p.legacyState || p.run + '/state.json';
+  p.lock = p.lock || p.run + '/controller.lock';
   return p;
 }
 
 const ENV = {PATH: '/usr/sbin:/usr/bin:/sbin:/bin', LC_ALL: 'C', LANG: 'C'};
+
+// Kernel boot identifier; 'unknown' if unavailable (then state is trusted as
+// belonging to the current boot, matching the old /run behaviour).
+function readBootId(file) {
+  try {
+    const v = fs.readFileSync(file, 'utf8').trim();
+    return /^[0-9a-zA-Z-]{1,64}$/.test(v) ? v : 'unknown';
+  } catch (e) { return 'unknown'; }
+}
 
 function createSystem(paths) {
   const p = derive(paths);
@@ -51,8 +66,9 @@ function createSystem(paths) {
     run: run,
     clock: () => Math.floor(Number(fs.readFileSync(p.uptime, 'utf8').split(' ')[0])),
     isRoot: () => typeof process.getuid === 'function' && process.getuid() === 0,
+    bootId: () => readBootId(p.bootId),
     requireRootOwnership: true
   };
 }
 
-module.exports = {APP_ID, VERSION, DEFAULT_PATHS, derive, createSystem};
+module.exports = {APP_ID, VERSION, DEFAULT_PATHS, derive, createSystem, readBootId};

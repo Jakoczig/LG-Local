@@ -21,9 +21,11 @@ function send(sock, raw) {
 const ask = async (sock, obj) => JSON.parse(await send(sock, JSON.stringify(obj) + '\n'));
 
 test('daemon: private socket, request framing, validation, full privacy cycle', async () => {
+  let dir = null;
   const child = cp.fork(path.join(__dirname, 'helpers/daemon.js'), {stdio: ['ignore', 'ignore', 'inherit', 'ipc']});
   try {
     const info = await new Promise((resolve, reject) => { child.once('message', resolve); child.once('exit', c => reject(new Error('daemon exited ' + c))); });
+    dir = info.dir;
     assert.strictEqual(fs.statSync(info.sock).mode & 0o777, 0o600);
     assert.strictEqual(fs.statSync(info.run).mode & 0o777, 0o700);
     let st = await ask(info.sock, {action: 'status'});
@@ -46,5 +48,6 @@ test('daemon: private socket, request framing, validation, full privacy cycle', 
   } finally {
     child.kill('SIGTERM');
     await new Promise(r => child.once('exit', r));
+    if (dir) fs.rmSync(dir, {recursive: true, force: true});
   }
 });

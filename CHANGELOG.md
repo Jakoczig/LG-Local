@@ -24,6 +24,28 @@ First general-purpose version, built from the 0.1.0 prototype.
 - Controller code split into tested modules; IPK build is reproducible and no
   longer needs `ar`.
 
+### Security and robustness (independent review)
+- Verification no longer reports *Privacy active* when other routing rules
+  exist: the whole rule table must match exactly, the `local` table may hold
+  only local/broadcast/multicast routes, and WAN probes cover TCP/UDP ports.
+  Foreign routing is shown in the app.
+- Rollback restores IPv6 only after IPv4 is fully released. Failures are
+  persisted as explicit degraded states (`rollback`, `release`,
+  `reactivation`, `recovery`), shown in the app and retried automatically.
+- LS2 callers with a suffixed app ID are rejected whenever a lookalike app is
+  installed; a separately reported application ID must also match.
+- Recovery never removes rules it cannot prove it owns. Runtime state moved
+  to the root-only directory, tagged with the kernel boot id and strictly
+  validated, so a cleared `/run` no longer loses ownership.
+- A failed re-activation after maintenance is reported as such (the TV may
+  be open) and retried; expiry is processed before any request.
+- Single-controller lock; no direct CLI changes after a socket timeout;
+  recovery also stops daemons started outside systemd.
+- Strict validation of persisted state and config (newer versions are
+  refused, not downgraded); IPv6 handles any interface name and interfaces
+  that vanish mid-operation; invalid 0.1.0 overrides are reported, not lost
+  silently; installation is atomic and safe to interrupt.
+
 ### Added
 - Capability detection with refusal for unsupported TVs (policy routing,
   default rule set, `ipproto`/`dport` selectors, IPv6 controllability).

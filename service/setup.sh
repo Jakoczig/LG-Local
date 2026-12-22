@@ -27,11 +27,16 @@ done
 [ ! -L "$ROOT" ] || die "unsafe persistent path $ROOT (symlink)."
 
 # Upgrade or re-run: release with the *installed* code, which created the
-# current state (works for 0.1.0 and later). Hostname overrides are kept.
+# current state (works for 0.1.0 and later). If it cannot run (for example a
+# damaged earlier install), the new controller, which understands every
+# earlier state format, performs the recovery instead. Overrides are kept.
 if [ -f "$ROOT/controller.js" ] && [ -f "$ROOT/node-path" ]; then
     echo "Existing installation found; restoring normal networking before upgrading..."
     OLDNODE=$(cat "$ROOT/node-path")
-    "$OLDNODE" "$ROOT/controller.js" recover || die "recovery of the existing installation failed; nothing was changed. See docs/INSTALL.md#recovery."
+    if ! "$OLDNODE" "$ROOT/controller.js" recover; then
+        echo "Installed controller could not recover; trying the new one..."
+        "$NODE" "$SERVICE/controller.js" recover || die "recovery failed; nothing was installed. See docs/INSTALL.md#recovery."
+    fi
 elif systemctl is-active --quiet "$UNIT"; then
     die "a controller is running without an installation directory; stop it manually first."
 fi
@@ -40,25 +45,11 @@ mkdir -p "$ROOT"
 chown root:root "$ROOT"
 chmod 700 "$ROOT"
 
-# Stage, verify, then switch, so a failed copy never leaves mixed versions.
-STAGE="$ROOT/.stage.$$"
-rm -rf "$STAGE"
-mkdir -m 700 "$STAGE" "$STAGE/lib"
-cp "$SERVICE/controller.js" "$SERVICE/boot.sh" "$STAGE/"
-cp "$SERVICE"/lib/*.js "$STAGE/lib/"
-chown -R root:root "$STAGE"
-chmod 700 "$STAGE/controller.js" "$STAGE/boot.sh"
-chmod 600 "$STAGE"/lib/*.js
-"$NODE" "$STAGE/controller.js" selftest || { rm -rf "$STAGE"; die "new controller failed its self-test; previous version kept."; }
-rm -rf "$ROOT/lib.old"
-if [ -d "$ROOT/lib" ]; then mv "$ROOT/lib" "$ROOT/lib.old"; fi
-mv "$STAGE/lib" "$ROOT/lib"
-mv "$STAGE/controller.js" "$ROOT/controller.js"
-mv "$STAGE/boot.sh" "$ROOT/boot.sh"
-rmdir "$STAGE"
-rm -rf "$ROOT/lib.old"
-printf '%s\n' "$NODE" > "$ROOT/node-path"
-chmod 600 "$ROOT/node-path"
+# Atomic install: a complete, self-tested release directory is prepared
+# first; switching to it is a single rename, so an interrupted setup always
+# leaves a runnable controller (old or new). Re-running setup is safe.
+chown -R root:root "$SERVICE/lib" "$SERVICE/controller.js" "$SERVICE/boot.sh"
+"$NODE" "$SERVICE/controller.js" install "$SERVICE" "$NODE" || die "installation failed; the previous controller (if any) is still active."
 
 # Only our own service is elevated; never grant broad permissions to every app.
 chown root:root "$SERVICE" "$SERVICE/service.js"

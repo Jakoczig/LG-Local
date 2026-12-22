@@ -22,9 +22,39 @@ const METHODS = {
 };
 const TYPES = {minutes: 'number', enabled: 'boolean', host: 'string', ip: 'string'};
 
-function allowed(sender) {
-  // webOS may attach a numeric launch-instance suffix to a genuine app ID.
-  return typeof sender === 'string' && (sender === APP || /^org\.localmode\.tv-[0-9]+$/.test(sender));
+// Every place an app (web or native) can be installed from. An app ID is a
+// directory name in one of these.
+const APP_ROOTS = [
+  '/media/developer/apps/usr/palm/applications',
+  '/media/cryptofs/apps/usr/palm/applications',
+  '/usr/palm/applications',
+  '/var/palm/jail'
+];
+
+// Installed apps whose ID could be mistaken for ours ("org.localmode.tv-1",
+// "org.localmode.tv.x", "org.localmode.tvx", ...). App IDs may contain '-',
+// so a suffixed sender is only trustworthy while no such app exists.
+function lookalikes(fsys, roots) {
+  fsys = fsys || fs;
+  const out = [];
+  (roots || APP_ROOTS).forEach(r => {
+    let list = [];
+    try { list = fsys.readdirSync(r); } catch (e) { return; }
+    list.forEach(n => {
+      if (typeof n === 'string' && n.indexOf(APP) === 0 && n !== APP && n !== NAME && out.indexOf(n) < 0) out.push(n);
+    });
+  });
+  return out;
+}
+
+// The exact app ID is always accepted. webOS may report a web app's sender
+// with a numeric instance suffix ("org.localmode.tv-1"); that form is accepted
+// only when no installed app could be using it as its own ID (fail closed).
+function allowed(sender, fsys, roots) {
+  if (typeof sender !== 'string') return false;
+  if (sender === APP) return true;
+  if (!/^org\.localmode\.tv-[0-9]{1,6}$/.test(sender)) return false;
+  return lookalikes(fsys, roots).length === 0;
 }
 
 function buildRequest(action, payload) {
@@ -88,8 +118,17 @@ const ERRORS = {
   closed: 'Controller closed before answering.'
 };
 
+// Some LS2 versions expose the caller's app ID separately; when present it
+// must also be exactly ours.
+function authorize(message, fsys, roots) {
+  if (!message || !allowed(message.sender, fsys, roots)) return false;
+  const appId = message.applicationID;
+  if (appId === undefined || appId === null || appId === '') return true;
+  return typeof appId === 'string' && appId.split(' ')[0] === APP;
+}
+
 function call(message, action) {
-  if (!allowed(message.sender)) {
+  if (!authorize(message)) {
     message.respond({returnValue: false, errorText: 'Caller is not the Local Mode application.'});
     return;
   }
@@ -122,4 +161,4 @@ if (Service) {
   Object.keys(METHODS).forEach(m => service.register(m, msg => call(msg, m)));
 }
 
-module.exports = {allowed, buildRequest, launcherSafe, METHODS, VERSION};
+module.exports = {allowed, authorize, lookalikes, buildRequest, launcherSafe, METHODS, VERSION, APP_ROOTS};

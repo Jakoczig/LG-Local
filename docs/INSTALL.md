@@ -116,8 +116,10 @@ rule stays in place throughout.
    (90-second grace period).
 2. Run `setup.sh` again. It uses the **installed** (previous) controller to
    restore normal networking, keeps your hostname overrides and LAN
-   exceptions, verifies the new controller with a self-test, then switches
-   versions. Upgrading from 0.1.0 is supported: its rules (priorities
+   exceptions, then installs the new controller atomically: a complete copy is
+   self-tested against your configuration before a single rename switches to
+   it. If setup is interrupted (power loss, closed SSH session), the previous
+   or the new controller is in place and working; just run setup again. Upgrading from 0.1.0 is supported: its rules (priorities
    11000–11005) and settings are migrated.
 3. As with a fresh install, setup leaves privacy and startup protection
    **off**. Enable them again from the app after checking.
@@ -132,12 +134,20 @@ If anything looks wrong, run:
 $CTL recover
 ```
 
-This stops the controller, removes exactly the rules Local Mode owns (or, if
-its runtime state was lost, rules with Local Mode's exact shapes in its own
-priority bands), restores the saved IPv6 settings, turns startup protection
-off and removes the startup hook. Hostname overrides are kept. If IPv6 values
-could not be restored from saved state, it tells you; a restart restores the
-firmware defaults.
+This stops the controller (including one started outside systemd), removes
+exactly the rules Local Mode can prove it owns from this boot, restores the
+saved IPv6 settings, turns startup protection off and removes the startup
+hook. Hostname overrides are kept.
+
+Recovery never guesses: if the runtime state is missing, from a previous
+boot or damaged, rules that merely *look* like Local Mode's are listed but not
+removed (another tool might own them), and the damaged file is kept with an
+`.invalid` suffix. Because startup protection is now off, a restart clears
+them and restores firmware IPv6 defaults.
+
+If recovery cannot finish, it says so, exits with status 2 and the app shows
+the exact degraded state (for example *Rollback incomplete: IPv4 partly
+blocked · IPv6 still off*). The controller keeps retrying.
 
 Because privacy is not applied at boot unless you enabled startup protection,
 **restarting the TV is always a safe fallback** when startup protection is

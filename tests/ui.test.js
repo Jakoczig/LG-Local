@@ -62,6 +62,23 @@ test('UI: privacy, startup, maintenance, LAN detail, hosts, warnings and 720p la
     await page.evaluate(() => { window.__state.lan.networks = []; window.__state.lan.rejected = [{cidr: '100.64.0.0/10', dev: 'eth0', reason: 'not an RFC 1918 private subnet'}]; });
     await page.locator('#refresh').click();
     await page.getByText(/No supported local network detected\. Not allowed automatically: 100\.64\.0\.0\/10/).waitFor();
+    // Degraded states and foreign routing are explicit, never "Privacy active".
+    await page.evaluate(() => {
+      Object.assign(window.__state, {version: '0.2.0', supported: true, unsupportedReasons: [], mode: 'privacy', verified: false,
+        degraded: {kind: 'reactivation', error: 'Privacy could not be re-enabled after maintenance: Unexpected routing rule at 600.', since: 1, attempts: 3, ipv4Released: true, ipv6Restored: true},
+        foreignRouting: ['rule 600: from all lookup 50']});
+    });
+    await page.locator('#refresh').click();
+    await page.getByText('Privacy not restored', {exact: true}).waitFor();
+    assert.match(await page.locator('#state-note').textContent(), /IPv4 released · IPv6 restored · auto-retry 3/);
+    const note = await page.locator('#notice').textContent();
+    assert.match(note, /Other routing rules may bypass protection: rule 600/);
+    assert.match(note, /re-enabled after maintenance[\s\S]*run recovery/);
+    await page.evaluate(() => { Object.assign(window.__state, {mode: 'online', degraded: {kind: 'rollback', error: 'IPv4 rules could not all be removed.', since: 1, attempts: 1, ipv4Released: false, ipv6Restored: false}, foreignRouting: [], unownedRules: [{pref: 11199, text: 'from all prohibit'}]}); });
+    await page.locator('#refresh').click();
+    await page.getByText('Rollback incomplete', {exact: true}).waitFor();
+    assert.match(await page.locator('#state-note').textContent(), /IPv4 partly blocked · IPv6 still off/);
+    assert.match(await page.locator('#notice').textContent(), /Leftover rules/);
     assert.deepStrictEqual(errors, []);
     await page.setViewportSize({width: 1280, height: 720});
     const clipped = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth || document.documentElement.scrollHeight > window.innerHeight);
@@ -69,6 +86,7 @@ test('UI: privacy, startup, maintenance, LAN detail, hosts, warnings and 720p la
     const inner = await page.evaluate(() => Array.prototype.map.call(document.querySelectorAll('section'), x => x.scrollHeight - x.clientHeight));
     assert.ok(inner.every(d => d <= 1), 'no content overflowing a panel at 720p: ' + inner);
     const overlap = await page.evaluate(() => Array.prototype.some.call(document.querySelectorAll('main, section'), x => document.querySelector('footer').getBoundingClientRect().top < x.getBoundingClientRect().bottom - 1));
+    if (process.env.UI_SCREENSHOT) await page.screenshot({path: process.env.UI_SCREENSHOT});
     assert.strictEqual(overlap, false, 'footer does not overlap panels');
     if (process.env.UI_SCREENSHOT) await page.screenshot({path: process.env.UI_SCREENSHOT});
   } finally { await browser.close(); }

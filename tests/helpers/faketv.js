@@ -45,6 +45,9 @@ class FakeTV {
     this.time = 1000;
     this.calls = [];
     this.onChange = null;
+    this.bootIdValue = 'b00t-0001';
+    this.localTable = null; // extra lines for `ip route show table local`
+    this.v6Defaults = {};
     this.setV6('all', '0'); this.setV6('lo', '0'); this.setV6('default', '0');
     if (opts.v6 === 'absent') fs.rmSync(this.paths.v6Root, {recursive: true});
   }
@@ -85,6 +88,7 @@ class FakeTV {
         return r.out;
       },
       clock: () => self.time,
+      bootId: () => self.bootIdValue,
       isRoot: () => true,
       requireRootOwnership: false
     };
@@ -103,6 +107,7 @@ class FakeTV {
     if (a === '-V') return ok('ip utility, iproute2-6.1.0');
     if (a === '-4 -o addr show') return ok(this.addrText());
     if (a === '-4 route show table main') return ok(this.routeText());
+    if (a === '-4 route show table local') return ok(this.localText());
     if (args[0] === '-4' && args[1] === 'rule' && (args[2] === 'add' || args[2] === 'del') && args[3] === 'pref') {
       const pref = Number(args[4]);
       const text = normalize('from all ' + args.slice(5).join(' '));
@@ -145,6 +150,21 @@ class FakeTV {
     return lines.join('\n');
   }
 
+  localText() {
+    const lines = ['local 127.0.0.0/8 dev lo proto kernel scope host src 127.0.0.1', 'broadcast 127.255.255.255 dev lo proto kernel scope link src 127.0.0.1'];
+    Object.keys(this.ifaces).forEach(d => this.ifaces[d].forEach(a => lines.push('local ' + a.split('/')[0] + ' dev ' + d + ' proto kernel scope host src ' + a.split('/')[0])));
+    return lines.concat(this.localTable || []).join('\n');
+  }
+
+  // Restart: kernel rules and sysctls return to firmware defaults, /run is
+  // emptied, the boot id changes. Files in the root directory persist.
+  reboot() {
+    this.rules = BASE.map(r => r.slice());
+    fs.readdirSync(this.paths.v6Root).forEach(d => { if (d !== 'all' && d !== 'lo') this.setV6(d, this.v6Defaults[d] || '0'); });
+    fs.readdirSync(this.paths.run).forEach(f => fs.rmSync(path.join(this.paths.run, f), {recursive: true, force: true}));
+    this.bootIdValue = 'b00t-' + String(Number(this.bootIdValue.slice(5)) + 1).padStart(4, '0');
+  }
+
   ownAddress(ip) {
     return Object.keys(this.ifaces).some(d => this.ifaces[d].some(a => net.parseIPv4(a.split('/')[0]) === ip));
   }
@@ -168,13 +188,16 @@ class FakeTV {
     const rules = this.rules.slice().sort((x, y) => x[0] - y[0]);
     for (const [pref, text] of rules) {
       if (pref === 0) { if (this.ownAddress(ip)) return {ok: true, out: 'local ' + dst + ' dev lo src ' + dst, err: ''}; continue; }
+      // Selectors a plain `ip route get` never carries (mark, uid, input
+      // interface...) do not match it, exactly as on Linux.
+      if (/\b(fwmark|uidrange|iif|oif|tos|sport|l3mdev)\b/.test(text)) continue;
       const m = text.match(/^from all(?: to (\S+))?(?: ipproto (\w+))?(?: dport (\d+))? (?:lookup (\w+)|(prohibit))$/);
       if (!m) throw new Error('Fake kernel cannot evaluate rule: ' + text);
       if (m[1]) { const c = net.parseCidr(m[1].indexOf('/') < 0 ? m[1] + '/32' : m[1]); if (!net.contains(c, ip)) continue; }
       if (m[2] && m[2] !== proto) continue;
       if (m[3] && m[3] !== dport) continue;
       if (m[5]) return {ok: false, out: '', err: 'RTNETLINK answers: Permission denied'};
-      if (m[4] === 'main') { const r = this.mainLookup(dst, ip); if (r) return {ok: true, out: r, err: ''}; }
+      if (m[4] && m[4] !== 'default') { const r = this.mainLookup(dst, ip); if (r) return {ok: true, out: r, err: ''}; }
     }
     return {ok: false, out: '', err: 'RTNETLINK answers: Network is unreachable'};
   }
