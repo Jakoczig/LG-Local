@@ -50,6 +50,10 @@ First general-purpose version, built from the 0.1.0 prototype.
   establishing that no controller is running.
 - Releasing protection also restores IPv6 on interfaces created after the
   last reconciliation (to the saved default).
+- An obsolete persistent ownership record (`state.json` in the root
+  directory, left by earlier 0.2.0 builds) is only detected, never parsed:
+  a damaged one can no longer prevent the controller from starting, and it
+  is left unchanged.
 - A read-only `/etc/hosts` now produces an explanation (Homebrew's *Block
   system updates* option may provide a writable hosts file) instead of a raw
   `EROFS` error, and no longer blocks *Remove Local Mode changes*.

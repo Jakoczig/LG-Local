@@ -56,9 +56,11 @@ function createController(sys, opts) {
     stateFile = st.file;
   } catch (e) {
     if (!opts.recovery) throw e;
-    // Ownership cannot be proven from a damaged state file: nothing will be
-    // removed on its basis (see recover()).
-    [p.state, p.volatileState, p.legacyState].forEach(f => { try { fs.renameSync(f, f + '.invalid'); } catch (r) { /* ignore */ } });
+    // Ownership cannot be proven from a damaged runtime record: nothing will
+    // be removed on its basis (see recover()). Only the /run records that are
+    // actually parsed are set aside; an obsolete persistent record is never
+    // read, so it is left untouched.
+    [p.volatileState, p.legacyState].forEach(f => { try { fs.renameSync(f, f + '.invalid'); } catch (r) { /* ignore */ } });
     notes.push('Runtime state was invalid (' + e.message + '); saved with an .invalid suffix.');
     s = store.initialState(c, false, bootId);
     stateSource = 'invalid';

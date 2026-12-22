@@ -1,8 +1,9 @@
 'use strict';
-// Persistent configuration and runtime state, both in the root-only
-// directory. Runtime state is tagged with the kernel boot_id: it survives
-// /run being cleared, but is ignored after a reboot (the kernel's rules and
-// sysctls are gone then). All writes are atomic; all reads are validated.
+// User configuration (persistent, root-only directory) and runtime
+// ownership records (only in a verified RAM-backed /run, which every reboot
+// clears; see tracking()). Persistent ownership records left by earlier
+// builds are never read or trusted. All writes are atomic; every record that
+// is read is strictly validated.
 const fs = require('fs');
 const hosts = require('./hosts');
 const net = require('./net');
@@ -197,11 +198,17 @@ function loadState(paths, c, boot, bootId, runVolatile) {
     const legacy = paths.legacyState ? readJSON(paths.legacyState, null) : null;
     if (legacy !== null) return {state: migrateLegacyState(legacy, bootId), source: 'legacy', file: file};
   }
-  // Persistent records (root directory, written by earlier 0.2.0 builds) or
-  // /run records on a non-volatile /run can never prove "this boot": ignored.
-  const leftovers = [paths.state, file ? null : paths.volatileState, file ? null : paths.legacyState].filter(Boolean)
-    .some(f => readJSON(f, null) !== null);
+  // Persistent records (root directory, written by earlier 0.2.0 builds) and
+  // /run records on a non-volatile /run can never prove "this boot". They
+  // are never trusted and never parsed: only their presence is noted, so a
+  // damaged leftover cannot prevent startup. They are left untouched.
+  const leftovers = [paths.state, file ? null : paths.volatileState, file ? null : paths.legacyState].filter(Boolean).some(present);
   return {state: initialState(c, boot, bootId), source: leftovers ? 'unproven' : 'fresh', file: file};
+}
+
+// Presence only, without opening or reading the file.
+function present(file) {
+  try { fs.lstatSync(file); return true; } catch (e) { return false; }
 }
 
 // Is `dir` on a RAM-backed filesystem (per /proc/mounts)? Unknown -> false.

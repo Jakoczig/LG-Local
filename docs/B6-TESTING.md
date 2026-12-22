@@ -101,6 +101,13 @@ $CTL status | grep -E '"supported"|unsupportedReasons' -A1
 
 ## 5. Enable privacy
 
+First record any obsolete ownership file an earlier 0.2.0 build may have
+left (it is expected after such an upgrade, and must never be used):
+
+```sh
+sha256sum $ROOT/state.json > /tmp/lm/old-record.txt 2>&1; cat /tmp/lm/old-record.txt
+```
+
 Select **Enable privacy** in the app.
 
 **Expect:** *Privacy active*; IPv4, IPv6 and DNS *Blocked*; LAN *Available*.
@@ -110,7 +117,7 @@ ip -4 rule show
 ip -4 route get 1.1.1.1; ip -4 route get 8.8.8.8 ipproto tcp dport 443
 for f in /proc/sys/net/ipv6/conf/*/disable_ipv6; do echo "$f $(cat $f)"; done
 "$NODE" -e "s=require('/run/localmode/state.volatile.json');console.log(s.owned, s.rules.length)"
-ls $ROOT/state.json 2>&1
+sha256sum $ROOT/state.json 2>&1 | diff - /tmp/lm/old-record.txt && echo OLD-RECORD-UNCHANGED
 ```
 
 **Expect:**
@@ -118,8 +125,11 @@ ls $ROOT/state.json 2>&1
   32767, and nothing else;
 - both route lookups print `RTNETLINK answers: Permission denied`;
 - every `disable_ipv6` is `1` except `all` and `lo`;
-- the runtime record in `/run` shows `true 6`, and there is **no**
-  `$ROOT/state.json` (`No such file or directory`).
+- the runtime record in `/run` shows `true 6`;
+- `OLD-RECORD-UNCHANGED`: either there is no `$ROOT/state.json` (both runs
+  report `No such file or directory`), or an old one left by an earlier
+  0.2.0 build is byte-for-byte unchanged. Local Mode never reads, trusts or
+  rewrites it, even if it is damaged.
 
 Test local playback (and Native Jelly with a hostname override if you use
 it), SSH, and casting. An app that needs the internet should fail.

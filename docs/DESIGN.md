@@ -69,7 +69,9 @@ The kernel `boot_id` is **not** proof of a new boot: on the LG B6
 (webOS 11.2.0) it stays identical across real reboots. It is recorded only
 as an extra mismatch check. Ownership records in persistent storage (such as
 `state.json` in the root directory, written by earlier 0.2.0 builds) are never
-trusted, whatever boot id they carry. User configuration (`config.json`) stays
+trusted, whatever boot id they carry. Their contents are not even read (only
+their presence is noted), so a damaged leftover cannot prevent startup, and
+they are left unchanged after an upgrade. User configuration (`config.json`) stays
 in the persistent root directory. Clearing `/run` by hand without a reboot
 also makes ownership unprovable: recovery then reports the rules and a
 restart clears them. Each recorded rule must have one

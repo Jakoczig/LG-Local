@@ -66,15 +66,22 @@ particular:
 
 ## Quick start
 
-1. Install `org.localmode.tv_0.2.0_all.ipk` with your usual Homebrew/Developer
-   method. Do not open the app yet.
-2. Over SSH as root, run the setup script once:
+1. Download `org.localmode.tv_0.2.0_all.ipk` and its `.sha256` file from
+   [Releases](https://github.com/Jakoczig/LG-Local/releases) and verify the
+   checksum (`sha256sum -c org.localmode.tv_0.2.0_all.ipk.sha256`).
+2. Install the IPK with webOS Dev Manager, or copy it with `scp` and install it
+   with `luna-send` ([commands](docs/INSTALL.md#option-c-manual-installation-with-scp-and-luna-send)).
+   Do not open the app yet.
+3. Over SSH as root, run the setup script (required after every install and
+   upgrade):
    `/bin/sh /media/developer/apps/usr/palm/services/org.localmode.tv.service/setup.sh`
-3. Open **Local Mode**, check the detected local network, select **Enable
+4. Open **Local Mode**, check the detected local network, select **Enable
    privacy**, and test your local apps.
-4. Only after testing, consider turning **Privacy at startup** on.
+5. Only after testing, consider turning **Privacy at startup** on, and read
+   the [boot-time limitation](docs/INSTALL.md#boot-time-privacy-limitation).
 
-Full instructions, upgrade, recovery and uninstall: **[docs/INSTALL.md](docs/INSTALL.md)**.
+Full instructions, hostname overrides, upgrade, recovery and uninstall:
+**[docs/INSTALL.md](docs/INSTALL.md)**.
 
 ## Documentation
 
@@ -82,7 +89,8 @@ Full instructions, upgrade, recovery and uninstall: **[docs/INSTALL.md](docs/INS
 - [Design and security model](docs/DESIGN.md)
 - [Compatibility and reporting](docs/COMPATIBILITY.md)
 - [Testing](docs/TESTING.md)
-- [Security policy](SECURITY.md) · [Changelog](CHANGELOG.md)
+- [Security policy](SECURITY.md) · [Changelog](CHANGELOG.md) · [Release notes 0.2.0](docs/release-notes/v0.2.0.md)
+- [Releasing (maintainers)](docs/RELEASING.md)
 
 ## Building
 
