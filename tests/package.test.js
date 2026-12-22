@@ -40,8 +40,11 @@ test('IPK build is byte-for-byte reproducible and contains exactly the app and s
     const expected = shipped().filter(f => !f.endsWith('.md')).map(f => f.startsWith('app/')
       ? 'usr/palm/applications/org.localmode.tv/' + f.slice(4)
       : 'usr/palm/services/org.localmode.tv.service/' + f.slice(8))
-      .concat(['usr/palm/applications/org.localmode.tv/icon.png', 'usr/palm/applications/org.localmode.tv/largeIcon.png', 'usr/palm/packages/org.localmode.tv/packageinfo.json']);
+      .concat(['usr/palm/applications/org.localmode.tv/icon.png', 'usr/palm/applications/org.localmode.tv/largeIcon.png', 'usr/palm/applications/org.localmode.tv/LICENSE', 'usr/palm/packages/org.localmode.tv/packageinfo.json']);
     assert.deepStrictEqual(list.sort(), expected.sort());
+    const notice = cp.spawnSync('tar', ['xOf', 'data.tar.gz', 'usr/palm/applications/org.localmode.tv/LICENSE'], {cwd: x});
+    assert.strictEqual(notice.status, 0, notice.stderr.toString());
+    assert.deepStrictEqual(notice.stdout, fs.readFileSync(path.join(ROOT, 'LICENSE')));
     assert.ok(!list.some(f => /tests?\/|\.git|dist\//.test(f)));
   } finally { fs.rmSync(dir, {recursive: true, force: true}); }
 });
