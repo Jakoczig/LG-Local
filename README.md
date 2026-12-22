@@ -109,5 +109,10 @@ router, and the Homebrew Channel's own update protection (its hosts entries are
 preserved and LG/Homebrew domains cannot be overridden). Local Mode itself
 makes no internet connections and contains no telemetry.
 
+## License
+
+LG Local is released under the [MIT License](LICENSE). The license notice is
+included in the installable IPK.
+
 LG and webOS are trademarks of LG Electronics. This project is not affiliated
 with or endorsed by LG Electronics.
