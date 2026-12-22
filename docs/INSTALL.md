@@ -32,7 +32,7 @@ can find it in the TV's network settings.
 - **SSH access as root**, enabled in the Homebrew Channel's settings. Set it up
   as the Homebrew Channel documentation describes, preferably with SSH key
   authentication. Keep a second way in if you can (for example the Homebrew
-  Channel's Telnet option) while you test.
+  Channel's Telnet option) while you test. Disable Telnet again after testing.
 - **A computer on the same LAN** with `ssh` and `scp` (built into Linux, macOS
   and current Windows).
 - **A home network on a private (RFC 1918) subnet** such as `192.168.x.x`,
@@ -92,32 +92,42 @@ you already use it.
 
 ### Option C: Manual installation with SCP and luna-send
 
-On your computer, in the download folder:
+On your computer, in the download folder, replace the example IP with your TV's LAN address.
+
+Linux/macOS (shell):
 
 ```sh
-TV_IP=<tv-ip>
+TV_IP=192.168.0.20
 scp -O org.localmode.tv_0.2.0_all.ipk root@"$TV_IP":/tmp/
+ssh root@"$TV_IP"
+```
+
+Windows (PowerShell):
+
+```powershell
+$TV_IP = '192.168.0.20'
+scp -O .\org.localmode.tv_0.2.0_all.ipk "root@${TV_IP}:/tmp/"
+ssh "root@$TV_IP"
 ```
 
 `-O` selects the classic SCP protocol, which the TV's SSH server needs with
-recent OpenSSH clients. If your `scp` does not know `-O`, leave it out. If
-`scp` fails entirely, this does the same:
+recent OpenSSH clients. If your `scp` does not know `-O`, leave it out. On Linux/macOS, if
+`scp` fails entirely, this does the same (before logging in):
 
 ```sh
 ssh root@"$TV_IP" 'cat > /tmp/org.localmode.tv_0.2.0_all.ipk' < org.localmode.tv_0.2.0_all.ipk
 ```
 
-Then log in and install:
+Once logged in over SSH, verify and install:
 
 ```sh
-ssh root@"$TV_IP"
 sha256sum /tmp/org.localmode.tv_0.2.0_all.ipk     # must match the .sha256 file
-luna-send -i 'luna://com.webos.appInstallService/dev/install' \
+luna-send -i -f 'luna://com.webos.appInstallService/dev/install' \
   '{"id":"com.ares.defaultName","ipkUrl":"/tmp/org.localmode.tv_0.2.0_all.ipk","subscribe":true}'
 ```
 
 Wait for a reply containing `"state": "installed"`, then press **Ctrl+C**
-to end `luna-send`. An error reply means nothing was installed. Finally,
+to end `luna-send`. If installation reports an error, stop and investigate before running setup. Finally,
 remove the copy:
 
 ```sh
