@@ -160,23 +160,69 @@ function migrateLegacyState(raw, bootId) {
   return validateState(s);
 }
 
-// Returns {state, source}: 'current' (this boot), 'legacy' (migrated from
-// /run), 'stale' (previous boot; discarded) or 'fresh'.
-function loadState(paths, c, boot, bootId) {
-  const raw = readJSON(paths.state, null);
-  if (raw !== null) {
-    if (isObj(raw) && typeof raw.version === 'number' && raw.version > STATE_VERSION) fail('Runtime state was written by a newer Local Mode version.');
-    // Only a well-formed record from another boot is "stale"; anything
-    // malformed is invalid (and recovery will not act on it).
-    if (isObj(raw) && typeof raw.bootId === 'string' && BOOT_ID.test(raw.bootId) && raw.bootId !== bootId) {
-      return {state: initialState(c, boot, bootId), source: 'stale'};
-    }
-    return {state: validateState(raw), source: 'current'};
-  }
-  const legacy = paths.legacyState ? readJSON(paths.legacyState, null) : null;
-  if (legacy !== null) return {state: migrateLegacyState(legacy, bootId), source: 'legacy'};
-  return {state: initialState(c, boot, bootId), source: 'fresh'};
+// Where ownership records can be kept so that their presence PROVES they
+// belong to the current boot:
+//   'boot-id'  - root directory, tagged with the kernel boot_id;
+//   'volatile' - no boot_id, but /run is RAM-backed (cleared by any reboot);
+//   'none'     - neither: ownership cannot be established; activation refused.
+function tracking(bootId, runVolatile) {
+  if (bootId !== 'unknown') return 'boot-id';
+  return runVolatile ? 'volatile' : 'none';
 }
 
-module.exports = {CONFIG_VERSION, STATE_VERSION, MAX_EXCEPTIONS, DEGRADED, secureDir, atomicJSON, readJSON, validateConfig, validateState,
+function loadFrom(file, c, boot, bootId, requireTag) {
+  const raw = readJSON(file, null);
+  if (raw === null) return null;
+  if (isObj(raw) && typeof raw.version === 'number' && raw.version > STATE_VERSION) fail('Runtime state was written by a newer Local Mode version.');
+  // A well-formed record that is not provably from this boot (another boot
+  // id, or the placeholder "unknown") is never trusted; anything malformed
+  // is invalid. Recovery acts on neither.
+  if (requireTag && isObj(raw) && typeof raw.bootId === 'string' && BOOT_ID.test(raw.bootId) && (raw.bootId !== bootId || raw.bootId === 'unknown')) {
+    return {state: initialState(c, boot, bootId), source: raw.bootId === 'unknown' ? 'unproven' : 'stale'};
+  }
+  const st = validateState(raw);
+  if (st.bootId !== bootId) fail('Invalid runtime state: boot id');
+  return {state: st, source: 'current'};
+}
+
+// Returns {state, source, file}. source: 'current', 'legacy' (migrated from
+// an older /run format), 'stale' (previous boot), 'unproven' (cannot be tied
+// to this boot) or 'fresh'. file: where to save (null when mode is 'none').
+function loadState(paths, c, boot, bootId, runVolatile) {
+  const mode = tracking(bootId, runVolatile);
+  if (mode === 'boot-id') {
+    const r = loadFrom(paths.state, c, boot, bootId, true);
+    if (r) return Object.assign(r, {file: paths.state});
+  } else if (mode === 'volatile') {
+    const r = loadFrom(paths.volatileState, c, boot, bootId, false);
+    if (r) return Object.assign(r, {file: paths.volatileState});
+  }
+  const file = mode === 'boot-id' ? paths.state : mode === 'volatile' ? paths.volatileState : null;
+  // Older builds kept state in /run. That only proves "this boot" if /run is
+  // RAM-backed; otherwise the file is not trusted.
+  const legacy = paths.legacyState ? readJSON(paths.legacyState, null) : null;
+  if (legacy !== null) {
+    if (runVolatile && file) return {state: migrateLegacyState(legacy, bootId), source: 'legacy', file: file};
+    return {state: initialState(c, boot, bootId), source: 'unproven', file: file};
+  }
+  if (mode === 'boot-id' && readJSON(paths.volatileState, null) !== null) return {state: initialState(c, boot, bootId), source: 'unproven', file: file};
+  return {state: initialState(c, boot, bootId), source: 'fresh', file: file};
+}
+
+// Is `dir` on a RAM-backed filesystem (per /proc/mounts)? Unknown -> false.
+function isVolatile(dir, mountsFile) {
+  let text;
+  try { text = fs.readFileSync(mountsFile, 'utf8'); } catch (e) { return false; }
+  let best = null;
+  text.split('\n').forEach(line => {
+    const f = line.split(' ');
+    if (f.length < 3) return;
+    const mp = f[1].replace(/\\([0-7]{3})/g, (m, o) => String.fromCharCode(parseInt(o, 8)));
+    const within = mp === '/' || dir === mp || dir.indexOf(mp + '/') === 0;
+    if (within && (!best || mp.length >= best.mp.length)) best = {mp: mp, type: f[2]};
+  });
+  return !!best && (best.type === 'tmpfs' || best.type === 'ramfs');
+}
+
+module.exports = {CONFIG_VERSION, STATE_VERSION, MAX_EXCEPTIONS, DEGRADED, secureDir, atomicJSON, readJSON, validateConfig, validateState, tracking, isVolatile,
   defaults, loadConfig, loadState, initialState, migrateLegacyState};

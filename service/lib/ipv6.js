@@ -79,17 +79,31 @@ function createIPv6(root) {
     });
   }
 
+  // Target values: every recorded interface gets exactly its saved value.
+  // Interfaces that appeared after the last record (e.g. created just before
+  // release, without a reconciliation tick) were created from the disabled
+  // default, so they get the saved *default* - what the kernel would have
+  // given them had protection never been active.
+  function targets(state, problems) {
+    const saved = state.ipv6 || {};
+    const out = Object.assign({}, saved);
+    if (state.v6Initialized && has(saved, 'default') && mode() === 'sysctl') {
+      try { names().forEach(n => { if (!has(out, n)) out[n] = saved.default; }); } catch (e) { problems.push('IPv6 interfaces could not be listed: ' + e.message); }
+    }
+    return out;
+  }
+
   function restore(state) {
     const problems = [];
-    const saved = state.ipv6 || {};
-    Object.keys(saved).sort(byDefaultFirst).forEach(n => {
+    const want = targets(state, problems);
+    Object.keys(want).sort(byDefaultFirst).forEach(n => {
       try {
         const v = readOpt(n);
-        if (v !== null && v !== saved[n]) write(n, saved[n]);
+        if (v !== null && v !== want[n]) write(n, want[n]);
       } catch (e) { if (!gone(e)) problems.push('IPv6 restore failed for ' + n + ': ' + e.message); }
     });
-    Object.keys(saved).forEach(n => {
-      try { const v = readOpt(n); if (v !== null && v !== saved[n]) problems.push('IPv6 restore failed: ' + n); } catch (e) { problems.push(e.message); }
+    Object.keys(want).forEach(n => {
+      try { const v = readOpt(n); if (v !== null && v !== want[n]) problems.push('IPv6 restore failed: ' + n); } catch (e) { problems.push(e.message); }
     });
     return problems;
   }

@@ -32,6 +32,8 @@ function createController(sys, opts) {
   const route = routing.createRouting(sys);
   const v6 = createIPv6(p.v6Root);
   const bootId = sys.bootId();
+  const runVolatile = store.isVolatile(p.run, p.mounts);
+  const tracking = store.tracking(bootId, runVolatile);
   const notes = [];
   let hostText = '';
   try { hostText = fs.readFileSync(p.hosts, 'utf8'); } catch (e) { /* first run */ }
@@ -46,16 +48,17 @@ function createController(sys, opts) {
   const c = loaded.config;
   let s;
   let stateSource;
+  let stateFile = tracking === 'boot-id' ? p.state : tracking === 'volatile' ? p.volatileState : null;
   try {
-    const st = store.loadState(p, c, !!opts.boot, bootId);
+    const st = store.loadState(p, c, !!opts.boot, bootId, runVolatile);
     s = st.state;
     stateSource = st.source;
+    stateFile = st.file;
   } catch (e) {
     if (!opts.recovery) throw e;
     // Ownership cannot be proven from a damaged state file: nothing will be
     // removed on its basis (see recover()).
-    try { fs.renameSync(p.state, p.state + '.invalid'); } catch (r) { /* ignore */ }
-    try { fs.renameSync(p.legacyState, p.legacyState + '.invalid'); } catch (r) { /* ignore */ }
+    [p.state, p.volatileState, p.legacyState].forEach(f => { try { fs.renameSync(f, f + '.invalid'); } catch (r) { /* ignore */ } });
     notes.push('Runtime state was invalid (' + e.message + '); saved with an .invalid suffix.');
     s = store.initialState(c, false, bootId);
     stateSource = 'invalid';
@@ -65,7 +68,14 @@ function createController(sys, opts) {
   let capsCache = null;
 
   const saveConfig = () => store.atomicJSON(p.config, c);
-  const saveState = () => store.atomicJSON(p.state, s);
+  // With no provable location (tracking 'none') nothing may be owned, so
+  // an unowned state is simply not persisted and taking ownership fails
+  // before any rule or sysctl is touched.
+  const NO_TRACKING = 'Ownership of network changes cannot be established on this TV (no kernel boot id and /run is not RAM-backed).';
+  const saveState = () => {
+    if (stateFile) { store.atomicJSON(stateFile, s); return; }
+    if (s.owned) fail(NO_TRACKING);
+  };
   if (opts.persistMigration || opts.recovery) {
     if (loaded.migrated) saveConfig();
     if (stateSource === 'legacy') {
@@ -117,6 +127,7 @@ function createController(sys, opts) {
   function apply(initial) {
     if (initial) {
       const problems = capabilities.problems(caps(true));
+      if (tracking === 'none') problems.push(NO_TRACKING);
       if (problems.length) fail('Unsupported configuration: ' + problems.join(' '));
     }
     const lan = detect();
@@ -212,6 +223,7 @@ function createController(sys, opts) {
       pr = route.probe(routing.buildRules(lan.list), lan.list, ipv6Ok);
     } catch (e) { err = err || e.message; }
     const cp = capabilities.problems(caps());
+    if (tracking === 'none') cp.push(NO_TRACKING);
     const warnings = Object.keys(c.hosts).filter(h => {
       const a = net.parseIPv4(c.hosts[h]);
       return !lan.list.some(n => net.contains(n, a));
@@ -394,7 +406,7 @@ function createController(sys, opts) {
   }
 
   return {
-    config: c, state: s, stateSource: stateSource, apply, release, tick, handle, status, recover, uninstall, detect,
+    config: c, state: s, stateSource: stateSource, tracking: tracking, apply, release, tick, handle, status, recover, uninstall, detect,
     report: () => capabilities.report(sys, VERSION, detect()),
     syncHosts
   };

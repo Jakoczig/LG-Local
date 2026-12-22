@@ -31,8 +31,10 @@ class FakeTV {
       root: path.join(d, 'root'), run: path.join(d, 'run'), appInfo: path.join(d, 'app/appinfo.json'),
       hook: path.join(d, 'init.d/55-localmode'), hosts: path.join(d, 'hosts'), jailRoot: path.join(d, 'jail'),
       v6Root: path.join(d, 'conf'), ip: path.join(d, 'ip'), systemctl: 'systemctl', lunaSend: path.join(d, 'no-luna-send'),
-      uptime: path.join(d, 'uptime'), osRelease: path.join(d, 'osrelease'), iptablesNames: path.join(d, 'no-iptables')
+      uptime: path.join(d, 'uptime'), osRelease: path.join(d, 'osrelease'), iptablesNames: path.join(d, 'no-iptables'),
+      mounts: path.join(d, 'mounts')
     });
+    this.setRunVolatile(opts.runVolatile !== false);
     fs.writeFileSync(this.paths.boot, '#!/bin/sh\n');
     this.ifaces = {};
     this.defaults = [];
@@ -98,7 +100,7 @@ class FakeTV {
     this.calls.push([file].concat(args).join(' '));
     const ok = out => ({ok: true, out: out || '', err: '', error: undefined});
     const err = e => ({ok: false, out: '', err: e, error: undefined});
-    if (file === 'systemctl') return ok('');
+    if (file === 'systemctl') return this.systemctl ? Object.assign({ok: false, out: '', err: ''}, this.systemctl) : ok('');
     if (file !== this.paths.ip) return {ok: false, out: '', err: '', error: new Error('ENOENT')};
     const a = args.join(' ');
     if (a === '-4 rule show') return ok(this.rules.slice().sort((x, y) => x[0] - y[0]).map(r => r[0] + ':\t' + r[1]).join('\n'));
@@ -154,6 +156,12 @@ class FakeTV {
     const lines = ['local 127.0.0.0/8 dev lo proto kernel scope host src 127.0.0.1', 'broadcast 127.255.255.255 dev lo proto kernel scope link src 127.0.0.1'];
     Object.keys(this.ifaces).forEach(d => this.ifaces[d].forEach(a => lines.push('local ' + a.split('/')[0] + ' dev ' + d + ' proto kernel scope host src ' + a.split('/')[0])));
     return lines.concat(this.localTable || []).join('\n');
+  }
+
+  // /proc/mounts as the controller sees it: /run on tmpfs (default) or on
+  // persistent storage.
+  setRunVolatile(v) {
+    fs.writeFileSync(this.paths.mounts, '/dev/root / ext4 rw 0 0\n' + (v ? 'tmpfs ' + this.paths.run + ' tmpfs rw,nosuid 0 0\n' : ''));
   }
 
   // Restart: kernel rules and sysctls return to firmware defaults, /run is

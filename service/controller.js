@@ -153,9 +153,24 @@ function request(sys, req, cb, timeoutMs) {
 
 // ---------------------------------------------------------------- commands
 
+// Ask systemd to stop the unit. The result is only advisory: termination is
+// established independently (lock + socket) before anything is changed.
 function stopDaemon(sys) {
   const r = sys.cmd(sys.paths.systemctl, ['stop', UNIT]);
-  if (!r.ok && !/not loaded|not found|does not exist|No such/i.test(r.err) && !r.error) fail('Unable to stop controller: ' + r.err);
+  if (r.ok) return '';
+  return r.error ? 'systemctl could not be run (' + r.error.message + ')' : 'systemctl stop failed (' + (r.err || 'unknown error') + ')';
+}
+
+// cb('absent' | 'listening' | 'unknown'): is anything answering on the
+// control socket? Only ENOENT/ECONNREFUSED prove that nothing is.
+function probeSocket(sys, cb) {
+  let done = false;
+  const finish = v => { if (!done) { done = true; sock.destroy(); cb(v); } };
+  const sock = net.createConnection(sys.paths.sock);
+  sock.setTimeout(3000);
+  sock.on('connect', () => finish('listening'));
+  sock.on('error', e => finish(e.code === 'ENOENT' || e.code === 'ECONNREFUSED' ? 'absent' : 'unknown'));
+  sock.on('timeout', () => finish('unknown'));
 }
 
 // Exclusive lock for a root CLI operation. A daemon started outside systemd
@@ -202,30 +217,48 @@ function printLan(st) {
   console.log('Exceptions: ' + (st.lan.exceptions.join(', ') || 'none'));
 }
 
-function recoverCommand(sys, cmd, argv) {
+function recoverCommand(sys, cmd, argv, done) {
   store.secureDir(sys.paths.root, sys.requireRootOwnership);
   store.secureDir(sys.paths.run, sys.requireRootOwnership);
-  stopDaemon(sys);
+  const stopProblem = stopDaemon(sys);
+  // Also stops a lock-holding daemon that systemd does not manage; fails if
+  // any holder is alive or its state is uncertain.
   const held = lockForCli(sys, cmd, true);
-  try {
-    const ctl = createController(sys, {recovery: true});
-    let notes;
-    try { notes = cmd === 'recover' ? ctl.recover(false) : ctl.uninstall(false); } catch (e) {
-      if (!(e instanceof ReleaseError)) throw e;
-      console.error('Recovery INCOMPLETE. The TV is in a degraded state: ' + e.message);
-      console.error('Startup protection is off. Restarting the TV restores firmware network defaults.');
-      process.exitCode = 2;
-      return;
+  probeSocket(sys, sockState => {
+    try {
+      if (sockState !== 'absent') {
+        // Something (for example a controller without lock support) still
+        // answers, or we cannot tell: never act alongside it.
+        process.exitCode = 1;
+        console.error('A Local Mode controller may still be running (control socket ' + sockState + ')' +
+          (stopProblem ? '; ' + stopProblem : '') + '. Nothing was changed. Stop it first, or restart the TV.');
+        return;
+      }
+      const ctl = createController(sys, {recovery: true});
+      let notes;
+      try { notes = cmd === 'recover' ? ctl.recover(false) : ctl.uninstall(false); } catch (e) {
+        if (!(e instanceof ReleaseError)) throw e;
+        console.error('Recovery INCOMPLETE. The TV is in a degraded state: ' + e.message);
+        console.error('Startup protection is off. Restarting the TV restores firmware network defaults.');
+        process.exitCode = 2;
+        return;
+      }
+      console.log(cmd === 'recover'
+        ? 'Local Mode released; startup protection disabled. Hostname overrides retained.'
+        : 'Local Mode released; startup protection and managed hostname overrides removed.');
+      notes.forEach(n => console.log(n));
+      if (cmd === 'uninstall' && argv[1] === '--purge') purge(sys);
+    } catch (e) {
+      console.error(e.message);
+      process.exitCode = 1;
+    } finally {
+      held.release();
+      if (done) done();
     }
-    console.log(cmd === 'recover'
-      ? 'Local Mode released; startup protection disabled. Hostname overrides retained.'
-      : 'Local Mode released; startup protection and managed hostname overrides removed.');
-    notes.forEach(n => console.log(n));
-    if (cmd === 'uninstall' && argv[1] === '--purge') purge(sys);
-  } finally { held.release(); }
+  });
 }
 
-function main(argv, sys) {
+function main(argv, sys, opts) {
   sys = sys || createSystem();
   const cmd = argv[0];
   if (cmd === 'selftest') {
@@ -269,7 +302,7 @@ function main(argv, sys) {
     });
     return;
   }
-  if (cmd === 'recover' || cmd === 'uninstall') { recoverCommand(sys, cmd, argv); return; }
+  if (cmd === 'recover' || cmd === 'uninstall') { recoverCommand(sys, cmd, argv, opts && opts.done); return; }
   if (cmd === 'report') {
     store.secureDir(sys.paths.run, sys.requireRootOwnership);
     console.log(JSON.stringify(createController(sys).report(), null, 2));
@@ -283,4 +316,4 @@ function cli(argv) {
 }
 
 if (require.main === module) cli(process.argv.slice(2));
-module.exports = {main, cli, serve, request, lanRequest, lockForCli};
+module.exports = {main, cli, serve, request, lanRequest, lockForCli, probeSocket};

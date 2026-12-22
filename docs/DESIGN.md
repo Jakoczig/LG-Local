@@ -24,7 +24,7 @@
 | `service/lib/net.js` | IPv4 parsing, active subnet detection, exception validation |
 | `service/lib/ipv6.js` | IPv6 disable/restore through sysctl |
 | `service/lib/hosts.js` | Hostname overrides, conflict detection, jail synchronization |
-| `service/lib/store.js` | Config and runtime state (root-only directory, state tagged with the kernel boot id); strict validation; migration |
+| `service/lib/store.js` | Config and runtime state (stored where it provably belongs to the current boot); strict validation; migration |
 | `service/lib/lock.js` | Single-controller lock |
 | `service/lib/install.js` | Atomic, interruption-safe installation of the controller |
 | `service/lib/capabilities.js` | Capability detection and privacy-preserving compatibility report |
@@ -55,10 +55,19 @@ recognised only so that upgrade and recovery can release them.
 
 **Ownership.** The runtime state records every rule Local Mode may have added
 *before* adding it (a journal), so a crash at any point leaves enough
-information to release it. The state file lives in the root-only directory
-(not `/run`) and carries the kernel's `boot_id`: it survives `/run` being
-cleared, but a record from a previous boot is never trusted (the kernel's
-rules and sysctls were reset by the restart). Each recorded rule must have one
+information to release it. Ownership is only ever trusted when the record
+provably belongs to the **current boot** (the kernel's rules and sysctls are
+reset by a restart, and an identical rule after a restart may belong to
+another tool):
+
+| Kernel `boot_id` | `/run` RAM-backed (tmpfs/ramfs per `/proc/mounts`) | Where state is kept | Trusted when |
+| --- | --- | --- | --- |
+| available | any | root-only directory, tagged with the boot id | the tag equals the current boot id |
+| unavailable | yes | `/run/localmode/state.volatile.json` | always (a reboot empties `/run`) |
+| unavailable | no | nowhere | never: activation is **refused** before any change, and the app shows it as unsupported |
+
+A record tagged `unknown` (or with any other boot id) is never treated as
+proof of the current boot. Each recorded rule must have one
 of Local Mode's exact shapes at its exact priority, so a damaged or tampered
 state file cannot name an unrelated rule. Release deletes only rules whose
 priority **and** exact text match the record.
@@ -77,8 +86,16 @@ final prohibit is never removed.
 
 **Release** goes the other way: exceptions first, then DNS, then the prohibit,
 which is kept if any earlier step failed. IPv6 settings are restored only
-after *every* owned IPv4 rule is gone. A partial failure therefore leaves both
-families closed, never one open and one closed.
+after *every* owned IPv4 rule is gone. The possible partial outcomes are:
+
+| Failure | IPv4 | IPv6 | Reported as |
+| --- | --- | --- | --- |
+| An IPv4 rule cannot be removed | still partly blocked (prohibit kept) | still disabled (restore not attempted) | `ipv4Released: false, ipv6Restored: false` |
+| IPv4 released, IPv6 restore fails | **open** (fully released) | still disabled on some interfaces | `ipv4Released: true, ipv6Restored: false` |
+
+Neither outcome leaks more than intended (IPv6 left disabled is more
+restrictive, not less), but in the second case IPv4 is already back to
+normal. Both are persisted as degraded states and retried.
 
 **Verification** is read-only:
 
@@ -115,8 +132,10 @@ On enable, the current `disable_ipv6` of `default` and every interface except
 `lo`/`all` is saved (before anything is changed), then set to 1. Interface
 names are not filtered by character set: any name the kernel can produce is
 handled, and an impossible one makes activation fail closed. Interfaces that
-appear while protected inherit the disabled default and are recorded with the
-*saved* default, so they return to it on release. An interface that vanishes
+appear while protected inherit the disabled default and get the *saved*
+default on release, whether or not a reconciliation tick recorded them first
+(an interface created just before *Turn privacy off* is restored too).
+Recorded interfaces always get exactly their own saved value. An interface that vanishes
 mid-operation is skipped and keeps its record. Release restores the saved
 values (default first) and verifies them. A kernel without IPv6
 (`/proc/sys/net/ipv6` absent) is accepted; IPv6 present but not controllable
@@ -167,15 +186,32 @@ the controller on demand through the same root-owned launcher.
 
 ## Single controller
 
-A lock in `/run/localmode` (created atomically; records pid, role, boot id
-and script) guarantees that only one process changes routing, IPv6 or files
-at a time. A holder counts as alive only if its pid exists **and** its command
-line still names the recorded script, which protects against pid reuse.
+A lock in `/run/localmode` (created atomically with `link(2)`; records pid,
+role, boot id and the process start time from `/proc/<pid>/stat`) guarantees
+that only one process changes routing, IPv6 or files at a time.
+
+Ownership is judged **conservatively**: a holder is treated as dead only when
+that is provable: the pid no longer exists, the pid now belongs to a process
+with a different start time (pid reuse), or the lock comes from a different
+*known* boot. Unreadable or unavailable `/proc` data, an unparsable lock file,
+or unknown boot ids all count as "alive", and the caller gets an error with
+instructions instead of becoming a second controller.
+
+Taking over a provably dead lock is race-free: the contender first creates
+an exclusive "reaper" hard link to the lock's inode and checks it is the very
+inode it judged dead. While the reaper exists nobody else can replace the
+lock, so the stale lock can be removed without ever removing a live one. A
+reaper abandoned by a crash in that window is reported, never removed
+automatically.
 
 - A second daemon (boot hook and on-demand start racing, or a manual start)
   exits cleanly without touching the socket.
-- `recover`/`uninstall` stop the systemd unit, then also stop a daemon started
-  outside systemd before acting.
+- `recover`/`uninstall` ask systemd to stop the unit, but treat its result as
+  advisory. They proceed only after independently establishing that no
+  controller is running: the lock must be free (a lock-holding daemon outside
+  systemd is asked to stop and waited for), **and** nothing may answer on the
+  control socket (which also covers controllers without lock support, such as
+  0.1.0). Otherwise nothing is changed and the reason is printed.
 - The CLI only changes configuration directly when the daemon is **provably
   absent** (no socket, or connection refused) **and** the lock is free. A
   timeout or any other error is reported and never followed by a direct
@@ -209,7 +245,9 @@ line still names the recorded script, which protects against pid reuse.
   (validated). A configuration or state written by a **newer** version is
   refused rather than downgraded.
 - **State migration:** the `/run` state formats of 0.1.0 and the first 0.2.0
-  build are read once and moved into the root directory.
+  build are read once and moved to the current location, but only if `/run`
+  is RAM-backed (otherwise they cannot be tied to the current boot and are
+  ignored).
 - **Uninstall:** release, remove startup hook, remove managed hosts lines.
   When the app has been removed, the controller does this by itself after the
   grace period.
@@ -219,14 +257,16 @@ line still names the recorded script, which protects against pid reuse.
 **Trust boundary.** The privileged pieces are the elevated LS2 service and the
 root controller. Neither listens on the network.
 
-- *Caller authorization:* the service accepts calls only from
-  `org.localmode.tv`, and only when it actually runs as root. webOS may report
-  a web app's sender with a numeric instance suffix (`org.localmode.tv-N`).
-  Because app IDs may themselves contain `-`, that form is accepted **only
-  while no installed app** (in any webOS application directory or jail) has
-  an ID that starts with `org.localmode.tv`; otherwise it fails closed and
-  only the exact ID works. If LS2 also reports an application ID, it must be
-  ours as well.
+- *Caller authorization:* the service accepts calls only when the LS2 sender
+  is **exactly** `org.localmode.tv`, and only when it actually runs as root.
+  Suffixed forms such as `org.localmode.tv-1` are rejected: app IDs may
+  contain `-`, so such a sender could be another app, and the absence of a
+  directory is not proof of identity. If webOS on a given TV reports a
+  suffixed sender for the genuine app, the app shows the exact sender it was
+  refused with (see [B6-TESTING.md](B6-TESTING.md)); support for it would only
+  be added with an authenticated way to verify it. If LS2 also reports an
+  application ID, it must be ours (optionally followed by a numeric display
+  id after a space, which cannot be part of an app ID).
 - *Allowlist:* eight methods (`status`, `privacy`, `maintenance`, `online`,
   `boot`, `hostAdd`, `hostRemove`, `reset`), each with fixed, typed fields.
   Everything else in the payload is dropped. LAN exception management is not

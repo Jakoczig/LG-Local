@@ -7,10 +7,10 @@ const path = require('path');
 const service = require('../service/service');
 const store = require('../service/lib/store');
 
-test('only the Local Mode app (with optional numeric instance suffix) may call', () => {
-  ['org.localmode.tv', 'org.localmode.tv-1', 'org.localmode.tv-20'].forEach(s => assert.ok(service.allowed(s), s));
-  ['org.localmode.tvx', 'org.localmode.tv-', 'org.localmode.tv-1a', 'com.evil.app', 'org.localmode.tv.service', '', null, undefined, 42, {}]
-    .forEach(s => assert.ok(!service.allowed(s), String(s)));
+test('only the exact Local Mode app ID may call', () => {
+  assert.ok(service.allowed('org.localmode.tv'));
+  ['org.localmode.tv-1', 'org.localmode.tv-20', 'org.localmode.tvx', 'org.localmode.tv-', 'org.localmode.tv-1a', 'com.evil.app',
+    'org.localmode.tv.service', '', null, undefined, 42, {}].forEach(s => assert.ok(!service.allowed(s), String(s)));
 });
 
 test('method allowlist: no LAN, shell, file or arbitrary operations from the app', () => {

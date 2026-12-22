@@ -29,18 +29,30 @@ First general-purpose version, built from the 0.1.0 prototype.
   exist: the whole rule table must match exactly, the `local` table may hold
   only local/broadcast/multicast routes, and WAN probes cover TCP/UDP ports.
   Foreign routing is shown in the app.
-- Rollback restores IPv6 only after IPv4 is fully released. Failures are
-  persisted as explicit degraded states (`rollback`, `release`,
+- Rollback restores IPv6 only after IPv4 is fully released: if IPv4 cannot be
+  released both families stay blocked; if IPv4 is released but IPv6
+  restoration fails, IPv4 is open and IPv6 stays disabled. Either way the
+  outcome is persisted as an explicit degraded state (`rollback`, `release`,
   `reactivation`, `recovery`), shown in the app and retried automatically.
-- LS2 callers with a suffixed app ID are rejected whenever a lookalike app is
-  installed; a separately reported application ID must also match.
-- Recovery never removes rules it cannot prove it owns. Runtime state moved
-  to the root-only directory, tagged with the kernel boot id and strictly
-  validated, so a cleared `/run` no longer loses ownership.
+- LS2 accepts only the exact application ID `org.localmode.tv`; suffixed
+  senders are rejected (and the app shows the sender it was refused with, for
+  hardware diagnosis). A separately reported application ID must also match.
+- Recovery never removes rules it cannot prove it owns. Runtime state is kept
+  where it provably belongs to the current boot (tagged with the kernel boot
+  id, or in a RAM-backed `/run` when no boot id exists); an `unknown` boot id
+  is never trusted, and without either activation is refused. State is
+  strictly validated.
+- The controller lock treats uncertain ownership (unreadable `/proc`,
+  unparsable lock, unknown boot ids) as held, identifies holders by pid and
+  start time, and takes over provably dead locks race-free. Recovery treats
+  `systemctl stop` as advisory and proceeds only after independently
+  establishing that no controller is running.
+- Releasing protection also restores IPv6 on interfaces created after the
+  last reconciliation (to the saved default).
 - A failed re-activation after maintenance is reported as such (the TV may
   be open) and retried; expiry is processed before any request.
-- Single-controller lock; no direct CLI changes after a socket timeout;
-  recovery also stops daemons started outside systemd.
+- No direct CLI changes after a socket timeout; recovery also stops daemons
+  started outside systemd.
 - Strict validation of persisted state and config (newer versions are
   refused, not downgraded); IPv6 handles any interface name and interfaces
   that vanish mid-operation; invalid 0.1.0 overrides are reported, not lost

@@ -146,48 +146,20 @@ test('F2: recovery failure is reported as degraded, not as success', () => withT
 
 // ---------------------------------------------------------------- finding 3
 
-function appRoots(names) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'localmode-apps-'));
-  names.forEach(n => fs.mkdirSync(path.join(dir, n)));
-  return dir;
-}
-
-test('F3: suffixed sender IDs are rejected whenever a lookalike app is installed', () => {
-  const clean = appRoots(['org.localmode.tv', 'com.other.app']);
-  try {
-    assert.strictEqual(service.allowed('org.localmode.tv', fs, [clean]), true);
-    assert.strictEqual(service.allowed('org.localmode.tv-1', fs, [clean]), true, 'genuine instance suffix still works');
-  } finally { fs.rmSync(clean, {recursive: true}); }
-  ['org.localmode.tv-1', 'org.localmode.tv-2', 'org.localmode.tvx', 'org.localmode.tv.evil'].forEach(evil => {
-    const dir = appRoots(['org.localmode.tv', evil]);
-    try {
-      assert.deepStrictEqual(service.lookalikes(fs, [dir]), [evil]);
-      assert.strictEqual(service.allowed('org.localmode.tv-1', fs, [dir]), false, 'ambiguous with ' + evil);
-      assert.strictEqual(service.allowed(evil, fs, [dir]), false, evil);
-      assert.strictEqual(service.allowed('org.localmode.tv', fs, [dir]), true, 'exact ID unaffected');
-    } finally { fs.rmSync(dir, {recursive: true}); }
-  });
-});
-
 test('F3: malformed and homoglyph sender IDs are rejected', () => {
-  const dir = appRoots([]);
-  try {
-    ['org.localmode.tv-1234567', 'org.localmode.tv-1\n', 'org.localmode.tv‐1', 'org.localmode.tv‑', 'org.loca1mode.tv',
-      'ORG.LOCALMODE.TV', ' org.localmode.tv', 'org.localmode.tv ', 'org.localmode.tv-+1', 'org.localmode.tv--1'].forEach(x =>
-      assert.strictEqual(service.allowed(x, fs, [dir]), false, JSON.stringify(x)));
-  } finally { fs.rmSync(dir, {recursive: true}); }
+  ['org.localmode.tv-1234567', 'org.localmode.tv-1\n', 'org.localmode.tv\u20101', 'org.localmode.tv\u2011', 'org.loca1mode.tv',
+    'ORG.LOCALMODE.TV', ' org.localmode.tv', 'org.localmode.tv ', 'org.localmode.tv-+1', 'org.localmode.tv--1'].forEach(x =>
+    assert.strictEqual(service.allowed(x), false, JSON.stringify(x)));
 });
 
 test('F3: a separately reported application ID must also be ours', () => {
-  const dir = appRoots([]);
-  try {
-    const ok = m => service.authorize(m, fs, [dir]);
-    assert.strictEqual(ok({sender: 'org.localmode.tv'}), true);
-    assert.strictEqual(ok({sender: 'org.localmode.tv', applicationID: 'org.localmode.tv 1'}), true);
-    assert.strictEqual(ok({sender: 'org.localmode.tv-1', applicationID: 'com.evil.app'}), false);
-    assert.strictEqual(ok({sender: 'org.localmode.tv', applicationID: 42}), false);
-    assert.strictEqual(ok(null), false);
-  } finally { fs.rmSync(dir, {recursive: true}); }
+  const ok = m => service.authorize(m);
+  assert.strictEqual(ok({sender: 'org.localmode.tv'}), true);
+  assert.strictEqual(ok({sender: 'org.localmode.tv', applicationID: 'org.localmode.tv 1'}), true);
+  assert.strictEqual(ok({sender: 'org.localmode.tv', applicationID: 'org.localmode.tv-1'}), false);
+  assert.strictEqual(ok({sender: 'org.localmode.tv', applicationID: 'com.evil.app'}), false);
+  assert.strictEqual(ok({sender: 'org.localmode.tv', applicationID: 42}), false);
+  assert.strictEqual(ok(null), false);
 });
 
 // ---------------------------------------------------------------- finding 4
@@ -298,9 +270,10 @@ function lockFile() {
   return {dir: dir, file: path.join(dir, 'controller.lock')};
 }
 
-test('F6: only one controller may hold the lock; stale, reused-pid and previous-boot locks are taken over', async () => {
+test('F6: only one controller may hold the lock; provably dead, reused-pid and previous-boot locks are taken over', async () => {
   const l = lockFile();
   const o = {procRoot: '/proc', bootId: 'b1', script: process.argv[1]};
+  const me = lock.startTime('/proc', process.pid);
   try {
     const a = lock.acquire(l.file, 'daemon', o);
     assert.throws(() => lock.acquire(l.file, 'cli', o), e => e.code === 'ELOCKED' && e.holder.role === 'daemon');
@@ -308,16 +281,13 @@ test('F6: only one controller may hold the lock; stale, reused-pid and previous-
     lock.acquire(l.file, 'cli', o).release();
     // Dead holder.
     const dead = cp.spawnSync(process.execPath, ['-e', 'process.stdout.write(String(process.pid))'], {encoding: 'utf8'}).stdout;
-    fs.writeFileSync(l.file, JSON.stringify({pid: Number(dead), role: 'daemon', bootId: 'b1', script: process.argv[1]}));
+    fs.writeFileSync(l.file, JSON.stringify({pid: Number(dead), role: 'daemon', bootId: 'b1', start: '1', script: 'x'}));
     lock.acquire(l.file, 'cli', o).release();
-    // Live pid, but a different program (pid reuse).
-    fs.writeFileSync(l.file, JSON.stringify({pid: process.pid, role: 'daemon', bootId: 'b1', script: '/nonexistent/controller.js'}));
+    // Live pid, but a process with a different start time (pid reuse).
+    fs.writeFileSync(l.file, JSON.stringify({pid: process.pid, role: 'daemon', bootId: 'b1', start: String(Number(me) + 1), script: 'x'}));
     lock.acquire(l.file, 'cli', o).release();
-    // Previous boot.
-    fs.writeFileSync(l.file, JSON.stringify({pid: process.pid, role: 'daemon', bootId: 'b0', script: process.argv[1]}));
-    lock.acquire(l.file, 'cli', o).release();
-    // Garbage.
-    fs.writeFileSync(l.file, 'not json');
+    // Previous (known) boot.
+    fs.writeFileSync(l.file, JSON.stringify({pid: process.pid, role: 'daemon', bootId: 'b0', start: me, script: 'x'}));
     lock.acquire(l.file, 'cli', o).release();
   } finally { fs.rmSync(l.dir, {recursive: true, force: true}); }
 });

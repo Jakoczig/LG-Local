@@ -22,6 +22,7 @@ const DEFAULT_PATHS = {
   osRelease: '/proc/sys/kernel/osrelease',
   iptablesNames: '/proc/net/ip_tables_names',
   bootId: '/proc/sys/kernel/random/boot_id',
+  mounts: '/proc/mounts',
   proc: '/proc'
 };
 
@@ -34,14 +35,16 @@ function derive(paths) {
   // builds kept it in /run, which is read once for migration.
   p.state = p.state || p.root + '/state.json';
   p.legacyState = p.legacyState || p.run + '/state.json';
+  // Used only when the kernel boot id is unavailable (see store.tracking).
+  p.volatileState = p.volatileState || p.run + '/state.volatile.json';
   p.lock = p.lock || p.run + '/controller.lock';
   return p;
 }
 
 const ENV = {PATH: '/usr/sbin:/usr/bin:/sbin:/bin', LC_ALL: 'C', LANG: 'C'};
 
-// Kernel boot identifier; 'unknown' if unavailable (then state is trusted as
-// belonging to the current boot, matching the old /run behaviour).
+// Kernel boot identifier, or 'unknown' if unavailable. 'unknown' is never
+// treated as proof of the current boot (see store.tracking).
 function readBootId(file) {
   try {
     const v = fs.readFileSync(file, 'utf8').trim();

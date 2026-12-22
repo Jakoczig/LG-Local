@@ -9,7 +9,7 @@ otherwise. This table records what has actually been tested on hardware.
 | Model | webOS | Firmware | Local Mode | Result | Notes |
 | --- | --- | --- | --- | --- | --- |
 | OLED55B62LA | 11.2.0 | 43.22.31 | 0.1.0 prototype | Partial | Temporary policy rules, Wi-Fi IPv6 disable and local HTTPS playback verified by hand. No working iptables; no IPv6 policy routing. Packaged daemon, boot hook and full IPv6 handling not yet verified. |
-| OLED55B62LA | 11.2.0 | 43.22.31 | 0.2.0 | **Not yet tested** | Required before a release. See the [hardware checklist](TESTING.md#hardware-checklist). |
+| OLED55B62LA | 11.2.0 | 43.22.31 | 0.2.0 | **Not yet tested** | Required before a release. Follow [B6-TESTING.md](B6-TESTING.md). |
 
 "Partial" means some functions were verified and others not. Please do not
 read the table as a guarantee for other models or firmware.
@@ -26,6 +26,8 @@ read the table as a guarantee for other models or firmware.
 | RFC 1918 LAN, /16–/30 | yes (or explicit exceptions) | active subnet detection |
 | iptables | no (not used) | reported only (`/proc/net/ip_tables_names`) |
 | IPv6 policy routing | no (not used) | reported only (`ip -6 rule show`) |
+| Provable ownership: kernel `boot_id`, or `/run` on tmpfs/ramfs | yes | `/proc/sys/kernel/random/boot_id`, `/proc/mounts` |
+| Exact LS2 sender `org.localmode.tv` for the app | yes | rejected callers see the sender that was refused |
 | `systemd-run`, Homebrew Channel | yes | `setup.sh` |
 
 ## Reporting compatibility

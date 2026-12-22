@@ -137,7 +137,9 @@ function createRouting(sys) {
     checkRules(cur, owned);
     if (!state.owned) {
       state.owned = true; state.layout = 2; state.rules = []; state.ipv6 = {}; state.v6Initialized = false;
-      save();
+      // Ownership must be recorded before any change; if it cannot be, no
+      // change is made and the state stays unowned.
+      try { save(); } catch (e) { state.owned = false; throw e; }
     }
     const want = {};
     desired.forEach(r => { want[r.pref] = r.text; });
