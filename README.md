@@ -9,8 +9,9 @@ internet, IPv6 is switched off, and outbound DNS (port 53) is blocked. Your
 local media servers, SSH and other LAN services keep working, and you can map
 your own HTTPS hostnames to LAN addresses so they resolve without external DNS.
 
-> **Status: v0.2.0 public beta.** Hardware testing so far covers one TV model
-> (see [Compatibility](docs/COMPATIBILITY.md)). Expect rough edges and read
+> **Status: v0.2.0 public beta.** Hardware testing so far covers the LG B6
+> OLED55B62LA.CEUQLJP running webOS 11.2.0, firmware 43.22.31.
+> Testing is partial (see [Compatibility](docs/COMPATIBILITY.md)). Read
 > [Limitations](#limitations) before relying on it.
 
 ## What it does
@@ -35,6 +36,15 @@ particular:
 - It applies to traffic the kernel routes. Raw/packet sockets, other network
   namespaces, connections that were already open before activation, and
   anything that happens before the controller starts at boot are not covered.
+- **Startup privacy gap (observed on webOS 11.2.0, LG B6):** ConnMan started
+  about 13 seconds after boot and the Local Mode controller about 47 seconds
+  after boot. This is a roughly 33.5-second difference between service start
+  times, not a measured duration of internet connectivity. Traffic before
+  protection is applied may escape, even with Privacy at startup enabled.
+  Local Mode does not stop local telemetry collection or erase queued data.
+  For continuous isolation, including during boot, enforce access restrictions
+  outside the TV (for example, on your router or firewall). See
+  [hardware observations](docs/COMPATIBILITY.md#startup-privacy-gap).
 - Devices on your LAN can still relay traffic to the internet (proxies,
   DNS forwarders reached via non-standard ports, a compromised LAN host).
 - While privacy is on, the TV re-checks the network every 5 seconds and when
