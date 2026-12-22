@@ -1,0 +1,54 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        node: ['18', '20', '22']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      - name: Unit, integration and packaging tests
+        run: node --test tests/*.test.js
+
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Reproducible build (two builds must match)
+        env:
+          SOURCE_DATE_EPOCH: '0'
+        run: |
+          python3 build.py --out out-a
+          python3 build.py --out out-b
+          cmp out-a/*.ipk out-b/*.ipk
+          cat out-a/*.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ipk-unreleased-${{ github.sha }}
+          path: out-a/
+          retention-days: 14
+
+  ui:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install Playwright (test-only, not shipped)
+        run: |
+          npm install --no-save --no-audit --no-fund playwright-core@1.49.1
+          npx playwright-core install --with-deps chromium-headless-shell
+      - name: UI test
+        run: node --test tests/ui.test.js

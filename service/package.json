@@ -1,0 +1,7 @@
+{
+  "name": "org.localmode.tv.service",
+  "version": "0.2.0",
+  "description": "Local Mode restricted control service",
+  "main": "service.js",
+  "private": true
+}

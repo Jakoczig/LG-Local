@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'none'; object-src 'none'">
+  <title>Local Mode</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header><div class="brand"><img src="icon.png" alt=""><h1>Local Mode</h1></div><span class="version">0.2.0 · public beta</span></header>
+  <main>
+    <section class="primary">
+      <div id="state" class="state neutral">
+        <span id="state-dot"></span>
+        <div><h2 id="state-title">Checking protection…</h2><p id="state-note">Reading the local controller.</p></div>
+      </div>
+      <div class="checks" aria-label="Network checks">
+        <div><span>IPv4 internet</span><strong id="ipv4">—</strong></div>
+        <div><span>IPv6 internet</span><strong id="ipv6">—</strong></div>
+        <div><span>External DNS port 53</span><strong id="dns">—</strong></div>
+        <div><span>Local LAN route</span><strong id="lan">—</strong></div>
+      </div>
+      <p id="lan-detail" class="muted small">Detecting local network…</p>
+      <div class="controls">
+        <button id="privacy" class="main-button">Enable privacy</button>
+        <button id="online">Turn privacy off</button>
+      </div>
+      <div class="divider"></div>
+      <h3>Maintenance</h3>
+      <p class="muted">Allow internet for updates; privacy resumes by itself.</p>
+      <div class="durations">
+        <button data-minutes="15">15 minutes</button>
+        <button data-minutes="30">30 minutes</button>
+        <button data-minutes="60">60 minutes</button>
+      </div>
+      <div class="startup">
+        <div><h3>Privacy at startup</h3><p class="muted">Reapply isolation and local hostnames after a restart.</p></div>
+        <button id="boot">Off</button>
+      </div>
+    </section>
+    <section class="secondary">
+      <h2>Local hostname overrides</h2>
+      <p class="muted">Keep your own HTTPS domains working without external DNS.</p>
+      <div id="hosts" class="hosts"></div>
+      <div class="form">
+        <label for="host">Hostname</label>
+        <input id="host" type="text" placeholder="service.example.org" autocomplete="off" spellcheck="false">
+        <label for="address">LAN IPv4 address</label>
+        <input id="address" type="text" inputmode="decimal" placeholder="192.168.0.20" autocomplete="off" spellcheck="false">
+        <button id="add">Add or update override</button>
+      </div>
+      <p id="host-note" class="muted small">Applies to the TV and Native Jelly's sandbox.</p>
+      <div class="bottom">
+        <button id="refresh">Refresh status</button>
+        <button id="reset" class="danger">Remove Local Mode changes</button>
+      </div>
+    </section>
+  </main>
+  <footer><span id="notice" role="status" aria-live="polite"></span><span class="hint">Use the remote arrows and OK.</span></footer>
+  <script src="main.js"></script>
+</body>
+</html>

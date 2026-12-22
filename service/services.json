@@ -1,0 +1,7 @@
+{
+  "id": "org.localmode.tv.service",
+  "description": "Local Mode controller gateway",
+  "services": [
+    {"name": "org.localmode.tv.service", "description": "Restricted Local Mode operations"}
+  ]
+}
