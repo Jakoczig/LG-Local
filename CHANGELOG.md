@@ -37,11 +37,12 @@ First general-purpose version, built from the 0.1.0 prototype.
 - LS2 accepts only the exact application ID `org.localmode.tv`; suffixed
   senders are rejected (and the app shows the sender it was refused with, for
   hardware diagnosis). A separately reported application ID must also match.
-- Recovery never removes rules it cannot prove it owns. Runtime state is kept
-  where it provably belongs to the current boot (tagged with the kernel boot
-  id, or in a RAM-backed `/run` when no boot id exists); an `unknown` boot id
-  is never trusted, and without either activation is refused. State is
-  strictly validated.
+- Recovery never removes rules it cannot prove it owns. Runtime ownership
+  records are kept only in a verified RAM-backed `/run`, which a reboot
+  provably clears; the kernel boot id is not relied on (on the LG B6 it stays
+  the same across reboots) and persistent ownership records are never
+  trusted. Without a RAM-backed `/run`, activation is refused. User
+  configuration stays persistent. State is strictly validated.
 - The controller lock treats uncertain ownership (unreadable `/proc`,
   unparsable lock, unknown boot ids) as held, identifies holders by pid and
   start time, and takes over provably dead locks race-free. Recovery treats
@@ -49,6 +50,9 @@ First general-purpose version, built from the 0.1.0 prototype.
   establishing that no controller is running.
 - Releasing protection also restores IPv6 on interfaces created after the
   last reconciliation (to the saved default).
+- A read-only `/etc/hosts` now produces an explanation (Homebrew's *Block
+  system updates* option may provide a writable hosts file) instead of a raw
+  `EROFS` error, and no longer blocks *Remove Local Mode changes*.
 - A failed re-activation after maintenance is reported as such (the TV may
   be open) and retried; expiry is processed before any request.
 - No direct CLI changes after a socket timeout; recovery also stops daemons

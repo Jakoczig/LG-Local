@@ -164,11 +164,10 @@ test('F3: a separately reported application ID must also be ours', () => {
 
 // ---------------------------------------------------------------- finding 4
 
-test('F4: rules from a previous boot are never trusted or removed', () => withTV(tv => {
+test('F4: a record with a different boot id is never trusted or acted on', () => withTV(tv => {
   ctlOf(tv).handle({action: 'privacy'});
   const rules = tv.owned();
-  // Boot id changes but (artificially) identical rules exist - e.g. another
-  // tool that happens to use the same priorities and shapes.
+  // The record survives (in /run) but the boot id differs: not trusted.
   tv.bootIdValue = 'b00t-9999';
   const r = ctlOf(tv, {recovery: true});
   assert.strictEqual(r.stateSource, 'stale');
@@ -182,7 +181,7 @@ test('F4: a tampered state file cannot make recovery delete unrelated rules', ()
   const base = store.initialState(store.defaults(), false, tv.bootIdValue);
   [[{pref: 500, text: 'from all lookup main'}], [{pref: 11150, text: 'from all to 8.8.8.0/24 lookup main'}],
     [{pref: 11110, text: 'from all to 10.0.0.0/8 lookup main'}], [{pref: 11199, text: 'from all lookup main'}]].forEach(rules => {
-    fs.writeFileSync(tv.paths.state, JSON.stringify(Object.assign({}, base, {owned: true, rules: rules})));
+    fs.writeFileSync(tv.paths.volatileState, JSON.stringify(Object.assign({}, base, {owned: true, rules: rules})));
     assert.throws(() => ctlOf(tv), /Invalid runtime state/);
     ctlOf(tv, {recovery: true}).recover(false);
     assert.ok(tv.rules.some(r => r[0] === 500) && tv.rules.some(r => r[0] === 11150) && tv.rules.some(r => r[0] === 11110), JSON.stringify(rules));
@@ -401,14 +400,14 @@ test('F7: persisted state is strictly validated', () => withTV(tv => {
   bad.forEach(patch => {
     const s = Object.assign({}, base, patch);
     if (patch.bootId === undefined) s.bootId = tv.bootIdValue;
-    fs.writeFileSync(tv.paths.state, JSON.stringify(s));
+    fs.writeFileSync(tv.paths.volatileState, JSON.stringify(s));
     assert.throws(() => ctlOf(tv), /Invalid runtime state|written by a newer/, JSON.stringify(patch));
   });
-  fs.writeFileSync(tv.paths.state, JSON.stringify(Object.assign({}, base, {version: 99})));
+  fs.writeFileSync(tv.paths.volatileState, JSON.stringify(Object.assign({}, base, {version: 99})));
   assert.throws(() => ctlOf(tv), /newer Local Mode/);
-  fs.writeFileSync(tv.paths.state, '[]');
+  fs.writeFileSync(tv.paths.volatileState, '[]');
   assert.throws(() => ctlOf(tv), /Invalid runtime state/);
-  fs.writeFileSync(tv.paths.state, JSON.stringify(base));
+  fs.writeFileSync(tv.paths.volatileState, JSON.stringify(base));
   assert.strictEqual(ctlOf(tv).stateSource, 'current');
 }));
 
@@ -440,8 +439,8 @@ test('F7: 0.1.0 configuration with invalid overrides migrates the valid ones and
 test('F7: legacy /run state from the first 0.2.0 build migrates with its rule journal', () => withTV(tv => {
   const ctl = ctlOf(tv);
   ctl.handle({action: 'privacy'});
-  const st = JSON.parse(fs.readFileSync(tv.paths.state, 'utf8'));
-  fs.unlinkSync(tv.paths.state);
+  const st = JSON.parse(fs.readFileSync(tv.paths.volatileState, 'utf8'));
+  fs.unlinkSync(tv.paths.volatileState);
   fs.writeFileSync(tv.paths.legacyState, JSON.stringify({version: 2, mode: 'privacy', deadline: 0, owned: true, layout: 2,
     rules: st.rules, ipv6: st.ipv6, v6Initialized: true, appMissingSince: 0}));
   const m = ctlOf(tv, {persistMigration: true});
@@ -458,7 +457,7 @@ test('F7: state from a previous boot is discarded after a restart', () => withTV
   ctl.handle({action: 'maintenance', minutes: 60});
   tv.reboot();
   const after = ctlOf(tv, {boot: true});
-  assert.strictEqual(after.stateSource, 'stale');
+  assert.strictEqual(after.stateSource, 'fresh', '/run was emptied by the restart');
   assert.strictEqual(after.state.mode, 'online', 'no startup protection: online, maintenance window gone');
   assert.strictEqual(after.state.owned, false);
 }));

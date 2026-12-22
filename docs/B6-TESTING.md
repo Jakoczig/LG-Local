@@ -38,11 +38,12 @@ head -c 300 /proc/self/stat > stat-sample.txt
 cat boot_id.txt mounts.txt rules-before.txt selectors.txt node.txt
 ```
 
-**Expect:** `boot_id.txt` holds a UUID. `rules-before.txt` holds exactly
-`0: from all lookup local`, `32766: from all lookup main` and
-`32767: from all lookup default`. `selectors.txt` is at least `1`. If the
-boot id is missing **and** `/run` is not `tmpfs`, Local Mode will refuse to
-activate (by design); report that.
+**Expect:** `mounts.txt` shows `/run` as `tmpfs`. `rules-before.txt` holds
+exactly `0: from all lookup local`, `32766: from all lookup main` and
+`32767: from all lookup default`. `selectors.txt` is at least `1`. If `/run`
+is not `tmpfs`/`ramfs`, Local Mode will refuse to activate (by design); report
+that. (`boot_id.txt` is recorded for diagnosis only: on this model it does not
+change across reboots.)
 
 ## 1. Build and verify the package
 
@@ -108,8 +109,8 @@ Select **Enable privacy** in the app.
 ip -4 rule show
 ip -4 route get 1.1.1.1; ip -4 route get 8.8.8.8 ipproto tcp dport 443
 for f in /proc/sys/net/ipv6/conf/*/disable_ipv6; do echo "$f $(cat $f)"; done
-"$NODE" -e "s=require('$ROOT/state.json');console.log(s.bootId, s.owned, s.rules.length)"
-cat /proc/sys/kernel/random/boot_id
+"$NODE" -e "s=require('/run/localmode/state.volatile.json');console.log(s.owned, s.rules.length)"
+ls $ROOT/state.json 2>&1
 ```
 
 **Expect:**
@@ -117,7 +118,8 @@ cat /proc/sys/kernel/random/boot_id
   32767, and nothing else;
 - both route lookups print `RTNETLINK answers: Permission denied`;
 - every `disable_ipv6` is `1` except `all` and `lo`;
-- `state.json` shows the **same** boot id as the kernel, `true`, `6`.
+- the runtime record in `/run` shows `true 6`, and there is **no**
+  `$ROOT/state.json` (`No such file or directory`).
 
 Test local playback (and Native Jelly with a hostname override if you use
 it), SSH, and casting. An app that needs the internet should fail.

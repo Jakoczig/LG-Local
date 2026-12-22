@@ -62,6 +62,12 @@ proxy with a real certificate), add `hostname → LAN IP` in the app. Overrides:
   protection;
 - show a warning if the address is outside the currently allowed networks.
 
+If the app reports that **the system hosts file is read-only**, hostname
+overrides cannot be applied on this TV as it is configured. Enabling the
+Homebrew Channel option **Block system updates** may provide the writable
+hosts file they need. Local Mode does not change Homebrew settings itself, and
+privacy protection works either way.
+
 ## 4. Maintenance mode
 
 While privacy is on, choose 15, 30 or 60 minutes to allow internet access
@@ -153,6 +159,17 @@ Because privacy is not applied at boot unless you enabled startup protection,
 **restarting the TV is always a safe fallback** when startup protection is
 off. If startup protection is on and you cannot reach SSH, open Local Mode on
 the TV and select **Turn privacy off**; it works without any network.
+
+### SSH unavailable after a restart
+
+During B6 testing, Homebrew Channel's own `startup.sh` was once found
+truncated to zero bytes, which prevented SSH from starting. The cause is
+unknown. Local Mode never reads, writes or references that script (an
+automated test enforces this); it only adds `init.d/55-localmode` when
+startup protection is on. If it happens: use Telnet if it is enabled, or
+reinstall the Homebrew Channel package to restore the script. Local Mode
+itself stays recoverable through the app (**Turn privacy off**) and restarts
+are safe while startup protection is off.
 
 Read-only diagnostics:
 

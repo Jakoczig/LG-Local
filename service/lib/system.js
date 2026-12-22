@@ -31,20 +31,21 @@ function derive(paths) {
   p.sock = p.sock || p.run + '/control.sock';
   p.boot = p.boot || p.root + '/boot.sh';
   p.config = p.config || p.root + '/config.json';
-  // Runtime state lives in the root-only directory (see store.js); older
-  // builds kept it in /run, which is read once for migration.
+  // Runtime ownership records live only in a RAM-backed /run (see
+  // store.tracking). Earlier builds used these other locations; they are
+  // never trusted (root) or migrated once (/run).
+  p.volatileState = p.volatileState || p.run + '/state.volatile.json';
   p.state = p.state || p.root + '/state.json';
   p.legacyState = p.legacyState || p.run + '/state.json';
-  // Used only when the kernel boot id is unavailable (see store.tracking).
-  p.volatileState = p.volatileState || p.run + '/state.volatile.json';
   p.lock = p.lock || p.run + '/controller.lock';
   return p;
 }
 
 const ENV = {PATH: '/usr/sbin:/usr/bin:/sbin:/bin', LC_ALL: 'C', LANG: 'C'};
 
-// Kernel boot identifier, or 'unknown' if unavailable. 'unknown' is never
-// treated as proof of the current boot (see store.tracking).
+// Kernel boot identifier, or 'unknown' if unavailable. Recorded for
+// diagnosis and as an extra mismatch check only: it is never proof of the
+// current boot (it does not change across reboots on the LG B6).
 function readBootId(file) {
   try {
     const v = fs.readFileSync(file, 'utf8').trim();

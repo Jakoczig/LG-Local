@@ -118,10 +118,19 @@ function jailSync(jailRoot, jail, mappings, clean, baseline) {
   }
 }
 
+const READ_ONLY_HOSTS = 'The system hosts file is read-only on this TV, so hostname overrides cannot be applied. ' +
+  'Enabling the Homebrew Channel option "Block system updates" may provide the required writable hosts file ' +
+  '(Local Mode does not change Homebrew settings). Privacy protection itself is not affected.';
+
 function hostSync(paths, mappings, clean) {
-  updateRegular(paths.hosts, mappings, clean);
+  try { updateRegular(paths.hosts, mappings, clean); } catch (e) {
+    if (e.code !== 'EROFS') throw e;
+    // Nothing can have been written to a read-only file, so a removal has
+    // nothing to do there; the jail is still cleaned below.
+    if (!(clean || Object.keys(mappings).length === 0)) { const r = new Error(READ_ONLY_HOSTS); r.code = 'EROFS'; throw r; }
+  }
   const base = fs.readFileSync(paths.hosts, 'utf8');
   JAILS.forEach(j => jailSync(paths.jailRoot, j, mappings, clean, base));
 }
 
-module.exports = {MARK, MAX_HOSTS, JAILS, RESERVED, validateHost, transformHosts, cleanOwned, managedMappings, updateRegular, jailSync, hostSync};
+module.exports = {MARK, MAX_HOSTS, JAILS, RESERVED, READ_ONLY_HOSTS, validateHost, transformHosts, cleanOwned, managedMappings, updateRegular, jailSync, hostSync};

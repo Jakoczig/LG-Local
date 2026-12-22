@@ -105,7 +105,7 @@ test('startup protection is opt-in, requires verification, and is cleared by Tur
     ctl.handle({action: 'boot', enabled: true});
     assert.strictEqual(fs.readlinkSync(tv.paths.hook), tv.paths.boot);
     // Reboot: /run is cleared; the boot start applies privacy.
-    fs.unlinkSync(tv.paths.state);
+    fs.unlinkSync(tv.paths.volatileState);
     tv.rules = tv.rules.filter(r => r[0] < 11000 || r[0] >= 12000);
     ['default', 'wlan0'].forEach(d => tv.setV6(d, '0'));
     const booted = restart(tv, {boot: true});
@@ -116,7 +116,7 @@ test('startup protection is opt-in, requires verification, and is cleared by Tur
     assert.strictEqual(booted.status().bootPrivacy, false);
     assert.strictEqual(fs.existsSync(tv.paths.hook), false);
     // Without startup protection a boot (or on-demand) start stays online.
-    fs.unlinkSync(tv.paths.state);
+    fs.unlinkSync(tv.paths.volatileState);
     assert.strictEqual(restart(tv, {boot: true}).state.mode, 'online');
   } finally { tv.cleanup(); }
 });
@@ -201,7 +201,7 @@ test('rollback failure leaves the TV isolated, not open, and reports it', () => 
   } finally { tv.cleanup(); }
 });
 
-test('recovery: after a crash mid-activation, with /run cleared, and with a corrupt state file', () => {
+test('recovery: after a crash mid-activation, with /run cleared (unprovable), and with a corrupt state file', () => {
   // Crash after journaling but before all rules were added: state proves ownership.
   let tv = setup();
   try {
@@ -215,19 +215,19 @@ test('recovery: after a crash mid-activation, with /run cleared, and with a corr
     assert.strictEqual(tv.owned().length, 0);
   } finally { tv.cleanup(); }
 
-  // /run cleared while protected: state lives in the root directory, so
-  // ownership (and the saved IPv6 values) survive.
+  // /run cleared while protected (without a reboot): ownership records are
+  // gone, so ownership can no longer be proven and nothing is removed; the
+  // user is told a restart clears the rules.
   tv = setup();
   try {
     restart(tv).handle({action: 'privacy'});
+    const before = tv.owned().length;
     fs.readdirSync(tv.paths.run).forEach(f => fs.unlinkSync(tv.paths.run + '/' + f));
     tv.rules.push([10500, 'from all lookup 77']);
     const notes = restart(tv, {recovery: true}).recover(false);
-    assert.deepStrictEqual(tv.owned(), []);
+    assert.strictEqual(tv.owned().length, before, 'unproven rules are not removed');
     assert.ok(tv.rules.some(r => r[0] === 10500), 'foreign rule kept');
-    assert.strictEqual(tv.getV6('wlan0'), '0');
-    assert.strictEqual(tv.getV6('eth0'), '1');
-    assert.deepStrictEqual(notes, []);
+    assert.match(notes.join(' '), /cannot be proven[\s\S]*restart/);
   } finally { tv.cleanup(); }
 
   // Corrupt state: ownership cannot be proven, so nothing is removed; the
@@ -236,14 +236,14 @@ test('recovery: after a crash mid-activation, with /run cleared, and with a corr
   try {
     restart(tv).handle({action: 'privacy'});
     const before = tv.owned().length;
-    fs.writeFileSync(tv.paths.state, '{not json');
+    fs.writeFileSync(tv.paths.volatileState, '{not json');
     assert.throws(() => restart(tv));
     const notes = restart(tv, {recovery: true}).recover(false);
     assert.strictEqual(tv.owned().length, before, 'unproven rules are not removed');
     assert.match(notes.join(' '), /invalid/);
     assert.match(notes.join(' '), /cannot be proven[\s\S]*NOT removed/);
     assert.match(notes.join(' '), /restart the TV/);
-    assert.ok(fs.existsSync(tv.paths.state + '.invalid'));
+    assert.ok(fs.existsSync(tv.paths.volatileState + '.invalid'));
   } finally { tv.cleanup(); }
 });
 
@@ -303,7 +303,7 @@ test('upgrade from 0.1.0: legacy rules released, legacy config migrated, managed
     const ctl = restart(tv, {persistMigration: true});
     assert.strictEqual(ctl.stateSource, 'legacy');
     assert.ok(!fs.existsSync(tv.paths.legacyState), 'legacy state migrated into the root directory');
-    assert.strictEqual(JSON.parse(fs.readFileSync(tv.paths.state, 'utf8')).layout, 1);
+    assert.strictEqual(JSON.parse(fs.readFileSync(tv.paths.volatileState, 'utf8')).layout, 1);
     assert.deepStrictEqual(ctl.config.hosts, {'media.example.test': '192.168.77.10'}, 'adopted from hosts file');
     ctl.tick(); // in-place: legacy rules replaced by the 0.2 layout
     assert.ok(!tv.rules.some(r => r[0] >= 11000 && r[0] <= 11005));

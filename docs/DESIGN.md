@@ -60,14 +60,19 @@ provably belongs to the **current boot** (the kernel's rules and sysctls are
 reset by a restart, and an identical rule after a restart may belong to
 another tool):
 
-| Kernel `boot_id` | `/run` RAM-backed (tmpfs/ramfs per `/proc/mounts`) | Where state is kept | Trusted when |
-| --- | --- | --- | --- |
-| available | any | root-only directory, tagged with the boot id | the tag equals the current boot id |
-| unavailable | yes | `/run/localmode/state.volatile.json` | always (a reboot empties `/run`) |
-| unavailable | no | nowhere | never: activation is **refused** before any change, and the app shows it as unsupported |
+| `/run` RAM-backed (tmpfs/ramfs per `/proc/mounts`) | Where runtime ownership is kept | Trusted when |
+| --- | --- | --- |
+| yes | `/run/localmode/state.volatile.json` | present (a reboot empties `/run`) and not tagged with a different boot id |
+| no | nowhere | never: activation is **refused** before any change, and the app shows it as unsupported |
 
-A record tagged `unknown` (or with any other boot id) is never treated as
-proof of the current boot. Each recorded rule must have one
+The kernel `boot_id` is **not** proof of a new boot: on the LG B6
+(webOS 11.2.0) it stays identical across real reboots. It is recorded only
+as an extra mismatch check. Ownership records in persistent storage (such as
+`state.json` in the root directory, written by earlier 0.2.0 builds) are never
+trusted, whatever boot id they carry. User configuration (`config.json`) stays
+in the persistent root directory. Clearing `/run` by hand without a reboot
+also makes ownership unprovable: recovery then reports the rules and a
+restart clears them. Each recorded rule must have one
 of Local Mode's exact shapes at its exact priority, so a damaged or tampered
 state file cannot name an unrelated rule. Release deletes only rules whose
 priority **and** exact text match the record.

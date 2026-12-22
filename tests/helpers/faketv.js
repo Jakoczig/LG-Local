@@ -166,11 +166,12 @@ class FakeTV {
 
   // Restart: kernel rules and sysctls return to firmware defaults, /run is
   // emptied, the boot id changes. Files in the root directory persist.
-  reboot() {
+  // keepBootId: the LG B6 reports the same boot_id after a real reboot.
+  reboot(opts) {
     this.rules = BASE.map(r => r.slice());
     fs.readdirSync(this.paths.v6Root).forEach(d => { if (d !== 'all' && d !== 'lo') this.setV6(d, this.v6Defaults[d] || '0'); });
     fs.readdirSync(this.paths.run).forEach(f => fs.rmSync(path.join(this.paths.run, f), {recursive: true, force: true}));
-    this.bootIdValue = 'b00t-' + String(Number(this.bootIdValue.slice(5)) + 1).padStart(4, '0');
+    if (!(opts && opts.keepBootId)) this.bootIdValue = 'b00t-' + String(Number(this.bootIdValue.slice(5)) + 1).padStart(4, '0');
   }
 
   ownAddress(ip) {

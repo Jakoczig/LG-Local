@@ -9,7 +9,7 @@ otherwise. This table records what has actually been tested on hardware.
 | Model | webOS | Firmware | Local Mode | Result | Notes |
 | --- | --- | --- | --- | --- | --- |
 | OLED55B62LA | 11.2.0 | 43.22.31 | 0.1.0 prototype | Partial | Temporary policy rules, Wi-Fi IPv6 disable and local HTTPS playback verified by hand. No working iptables; no IPv6 policy routing. Packaged daemon, boot hook and full IPv6 handling not yet verified. |
-| OLED55B62LA | 11.2.0 | 43.22.31 | 0.2.0 | **Not yet tested** | Required before a release. Follow [B6-TESTING.md](B6-TESTING.md). |
+| OLED55B62LA.CEUQLJP | 11.2.0 | 43.22.31 | 0.2.0 (pre-release, before the `/run` ownership change) | Partial | Kernel 6.12.44, Node 20.12.2. Verified: IPv4, IPv6 and DNS blocking, LAN access, LS2 authorization (exact app ID), Jellyfin HTTPS. Found: the kernel `boot_id` stays identical across real reboots while `/run` is genuinely volatile (Local Mode now relies on `/run` only); `/etc/hosts` may be read-only (see INSTALL.md). Full [B6-TESTING.md](B6-TESTING.md) run pending on the current build. |
 
 "Partial" means some functions were verified and others not. Please do not
 read the table as a guarantee for other models or firmware.
@@ -26,7 +26,7 @@ read the table as a guarantee for other models or firmware.
 | RFC 1918 LAN, /16–/30 | yes (or explicit exceptions) | active subnet detection |
 | iptables | no (not used) | reported only (`/proc/net/ip_tables_names`) |
 | IPv6 policy routing | no (not used) | reported only (`ip -6 rule show`) |
-| Provable ownership: kernel `boot_id`, or `/run` on tmpfs/ramfs | yes | `/proc/sys/kernel/random/boot_id`, `/proc/mounts` |
+| `/run` on tmpfs/ramfs (provable ownership; `boot_id` is not relied on) | yes | `/proc/mounts` |
 | Exact LS2 sender `org.localmode.tv` for the app | yes | rejected callers see the sender that was refused |
 | `systemd-run`, Homebrew Channel | yes | `setup.sh` |
 

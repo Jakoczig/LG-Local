@@ -160,53 +160,48 @@ function migrateLegacyState(raw, bootId) {
   return validateState(s);
 }
 
-// Where ownership records can be kept so that their presence PROVES they
-// belong to the current boot:
-//   'boot-id'  - root directory, tagged with the kernel boot_id;
-//   'volatile' - no boot_id, but /run is RAM-backed (cleared by any reboot);
-//   'none'     - neither: ownership cannot be established; activation refused.
+// Runtime ownership records are kept ONLY in a RAM-backed /run, because only
+// a file that a real reboot provably destroys can prove "this boot". The
+// kernel boot_id is NOT sufficient: on the LG B6 (webOS 11.2.0) it stays
+// identical across real reboots. It is still recorded, and a record with a
+// different id is never trusted.
+//   'volatile' - /run is tmpfs/ramfs: records are trusted when present;
+//   'none'     - otherwise: ownership cannot be established; activation refused.
 function tracking(bootId, runVolatile) {
-  if (bootId !== 'unknown') return 'boot-id';
   return runVolatile ? 'volatile' : 'none';
 }
 
-function loadFrom(file, c, boot, bootId, requireTag) {
+function loadFrom(file, c, boot, bootId) {
   const raw = readJSON(file, null);
   if (raw === null) return null;
   if (isObj(raw) && typeof raw.version === 'number' && raw.version > STATE_VERSION) fail('Runtime state was written by a newer Local Mode version.');
-  // A well-formed record that is not provably from this boot (another boot
-  // id, or the placeholder "unknown") is never trusted; anything malformed
-  // is invalid. Recovery acts on neither.
-  if (requireTag && isObj(raw) && typeof raw.bootId === 'string' && BOOT_ID.test(raw.bootId) && (raw.bootId !== bootId || raw.bootId === 'unknown')) {
-    return {state: initialState(c, boot, bootId), source: raw.bootId === 'unknown' ? 'unproven' : 'stale'};
+  // A well-formed record from a different boot id is never trusted; anything
+  // malformed is invalid. Recovery acts on neither.
+  if (isObj(raw) && typeof raw.bootId === 'string' && BOOT_ID.test(raw.bootId) && raw.bootId !== bootId) {
+    return {state: initialState(c, boot, bootId), source: 'stale'};
   }
-  const st = validateState(raw);
-  if (st.bootId !== bootId) fail('Invalid runtime state: boot id');
-  return {state: st, source: 'current'};
+  return {state: validateState(raw), source: 'current'};
 }
 
 // Returns {state, source, file}. source: 'current', 'legacy' (migrated from
-// an older /run format), 'stale' (previous boot), 'unproven' (cannot be tied
-// to this boot) or 'fresh'. file: where to save (null when mode is 'none').
+// an older /run format), 'stale' (different boot id), 'unproven' (cannot be
+// tied to this boot, e.g. a persistent record written by an older build) or
+// 'fresh'. file: where to save (null when tracking is 'none').
 function loadState(paths, c, boot, bootId, runVolatile) {
-  const mode = tracking(bootId, runVolatile);
-  if (mode === 'boot-id') {
-    const r = loadFrom(paths.state, c, boot, bootId, true);
-    if (r) return Object.assign(r, {file: paths.state});
-  } else if (mode === 'volatile') {
-    const r = loadFrom(paths.volatileState, c, boot, bootId, false);
-    if (r) return Object.assign(r, {file: paths.volatileState});
+  const file = runVolatile ? paths.volatileState : null;
+  if (file) {
+    const r = loadFrom(file, c, boot, bootId);
+    if (r) return Object.assign(r, {file: file});
+    // Older builds kept state in /run in other formats; in a RAM-backed /run
+    // such a file is from this boot.
+    const legacy = paths.legacyState ? readJSON(paths.legacyState, null) : null;
+    if (legacy !== null) return {state: migrateLegacyState(legacy, bootId), source: 'legacy', file: file};
   }
-  const file = mode === 'boot-id' ? paths.state : mode === 'volatile' ? paths.volatileState : null;
-  // Older builds kept state in /run. That only proves "this boot" if /run is
-  // RAM-backed; otherwise the file is not trusted.
-  const legacy = paths.legacyState ? readJSON(paths.legacyState, null) : null;
-  if (legacy !== null) {
-    if (runVolatile && file) return {state: migrateLegacyState(legacy, bootId), source: 'legacy', file: file};
-    return {state: initialState(c, boot, bootId), source: 'unproven', file: file};
-  }
-  if (mode === 'boot-id' && readJSON(paths.volatileState, null) !== null) return {state: initialState(c, boot, bootId), source: 'unproven', file: file};
-  return {state: initialState(c, boot, bootId), source: 'fresh', file: file};
+  // Persistent records (root directory, written by earlier 0.2.0 builds) or
+  // /run records on a non-volatile /run can never prove "this boot": ignored.
+  const leftovers = [paths.state, file ? null : paths.volatileState, file ? null : paths.legacyState].filter(Boolean)
+    .some(f => readJSON(f, null) !== null);
+  return {state: initialState(c, boot, bootId), source: leftovers ? 'unproven' : 'fresh', file: file};
 }
 
 // Is `dir` on a RAM-backed filesystem (per /proc/mounts)? Unknown -> false.

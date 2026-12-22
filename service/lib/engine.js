@@ -48,7 +48,7 @@ function createController(sys, opts) {
   const c = loaded.config;
   let s;
   let stateSource;
-  let stateFile = tracking === 'boot-id' ? p.state : tracking === 'volatile' ? p.volatileState : null;
+  let stateFile = tracking === 'volatile' ? p.volatileState : null;
   try {
     const st = store.loadState(p, c, !!opts.boot, bootId, runVolatile);
     s = st.state;
@@ -71,7 +71,7 @@ function createController(sys, opts) {
   // With no provable location (tracking 'none') nothing may be owned, so
   // an unowned state is simply not persisted and taking ownership fails
   // before any rule or sysctl is touched.
-  const NO_TRACKING = 'Ownership of network changes cannot be established on this TV (no kernel boot id and /run is not RAM-backed).';
+  const NO_TRACKING = 'Ownership of network changes cannot be established on this TV (/run is not RAM-backed, so a restart cannot be detected).';
   const saveState = () => {
     if (stateFile) { store.atomicJSON(stateFile, s); return; }
     if (s.owned) fail(NO_TRACKING);
