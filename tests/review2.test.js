@@ -24,6 +24,10 @@ function setup(opts) {
 const ctlOf = (tv, opts) => createController(tv.sys(), opts);
 function withTV(fn, opts) { const tv = setup(opts); try { return fn(tv); } finally { tv.cleanup(); } }
 const tmpDir = p => fs.mkdtempSync(path.join(os.tmpdir(), p));
+// A directory on the repository's (usually disk-backed) filesystem: unlike
+// tmpfs, filesystems such as ext4 reuse freed inode numbers immediately,
+// which is the condition the lock must survive.
+const diskDir = p => fs.mkdtempSync(path.join(__dirname, '.tmp-' + p));
 
 // ------------------------------------------------- R1: LS2 authorization
 
@@ -95,22 +99,34 @@ test('R2: an unparsable lock file is treated as held, with instructions', () => 
   } finally { fs.rmSync(d, {recursive: true, force: true}); }
 });
 
-test('R2: a stale-lock takeover cannot remove a lock that became live meanwhile', () => {
-  const d = tmpDir('localmode-lock-');
+test('R2: a stale-lock takeover cannot remove a lock that became live meanwhile (even with a reused inode)', () => {
+  const d = diskDir('lock-');
   try {
     const file = path.join(d, 'controller.lock');
     const dead = cp.spawnSync(process.execPath, ['-e', 'process.stdout.write(String(process.pid))'], {encoding: 'utf8'}).stdout;
-    fs.writeFileSync(file, JSON.stringify({pid: Number(dead), role: 'daemon', bootId: 'b1', start: '1', script: 'x'}));
-    const staleIno = fs.statSync(file).ino;
-    // Contender A judged that inode stale... then contender B took over first.
+    const staleText = JSON.stringify({pid: Number(dead), role: 'daemon', bootId: 'b1', start: '1', script: 'x'});
+    let reused = 0;
+    // Contender A judges a lock dead; contender B takes over first; A's late
+    // takeover must never remove B's live lock. Repeated, because filesystems
+    // such as ext4 hand the freed inode straight to B's new lock (the exact
+    // condition that defeated an inode-based check).
+    for (let i = 0; i < 100; i++) {
+      fs.writeFileSync(file, staleText);
+      const ino = fs.statSync(file).ino;
+      fs.unlinkSync(file);
+      const b = lock.acquire(file, 'daemon', {procRoot: '/proc', bootId: 'b1'});
+      if (fs.statSync(file).ino === ino) reused++;
+      assert.strictEqual(lock.reap(file, staleText), false, 'iteration ' + i);
+      assert.strictEqual(lock.readHolder(file).pid, process.pid);
+      assert.ok(!fs.existsSync(file + '.reaper'));
+      b.release();
+      assert.ok(!fs.existsSync(file), 'released');
+    }
+    process.stderr.write('inode reused in ' + reused + '/100 iterations on this filesystem\n');
     const b = lock.acquire(file, 'daemon', {procRoot: '/proc', bootId: 'b1'});
-    assert.notStrictEqual(fs.statSync(file).ino, staleIno);
-    // ...A's late takeover attempt must not touch B's live lock.
-    assert.strictEqual(lock.reap(file, staleIno), false);
-    assert.strictEqual(lock.readHolder(file).pid, process.pid);
-    assert.ok(!fs.existsSync(file + '.reaper'));
     // A takeover already in progress (reaper present) blocks others.
-    fs.writeFileSync(file, JSON.stringify({pid: Number(dead), role: 'daemon', bootId: 'b1', start: '1', script: 'x'}));
+    fs.unlinkSync(file);
+    fs.writeFileSync(file, staleText);
     fs.linkSync(file, file + '.reaper');
     assert.throws(() => lock.acquire(file, 'cli', {procRoot: '/proc', bootId: 'b1'}), /taking over/);
     assert.ok(fs.existsSync(file), 'stale lock not removed by the blocked contender');
@@ -128,8 +144,24 @@ test('R2: a stale-lock takeover cannot remove a lock that became live meanwhile'
   } finally { fs.rmSync(d, {recursive: true, force: true}); }
 });
 
+test('R2: every lock acquisition is unique (nonce), and only its owner can release it', () => {
+  const d = tmpDir('localmode-lock-');
+  try {
+    const file = path.join(d, 'controller.lock');
+    const a = lock.acquire(file, 'daemon', {procRoot: '/proc', bootId: 'b1'});
+    const first = fs.readFileSync(file, 'utf8');
+    a.release();
+    const b = lock.acquire(file, 'daemon', {procRoot: '/proc', bootId: 'b1'});
+    assert.notStrictEqual(fs.readFileSync(file, 'utf8'), first, 'same process, same role: still different content');
+    a.release(); // a stale handle must not release b's lock
+    assert.ok(fs.existsSync(file));
+    b.release();
+    assert.ok(!fs.existsSync(file));
+  } finally { fs.rmSync(d, {recursive: true, force: true}); }
+});
+
 test('R2: many processes racing for one stale lock: never more than one winner', async () => {
-  const d = tmpDir('localmode-race-');
+  const d = diskDir('race-');
   try {
     const file = path.join(d, 'controller.lock');
     let winsTotal = 0;
