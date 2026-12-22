@@ -2,9 +2,8 @@
 
 ## Before the first public release
 
-- [ ] Add a `LICENSE` file (open-source license of the maintainer's choice) and
-      mention it in the README. Without one the code is not legally reusable,
-      and the Homebrew catalogue places packages by license.
+- [x] Add the MIT `LICENSE` file, link it in the README, and include the notice
+      in every IPK.
 - [ ] Enable **private vulnerability reporting** in the repository settings
       (referenced by `SECURITY.md`).
 - [ ] Keep compatibility **Partial** unless the complete
