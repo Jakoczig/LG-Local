@@ -91,6 +91,8 @@ def collect():
 def build(out_dir):
     v = version()
     files = collect()
+    # Keep the distribution's MIT notice with the packaged application.
+    files['usr/palm/applications/%s/LICENSE' % APP] = ((ROOT / 'LICENSE').read_bytes(), 0o644)
     files['usr/palm/packages/%s/packageinfo.json' % APP] = (
         (json.dumps({'id': APP, 'version': v, 'app': APP, 'services': [SERVICE]}, indent=2) + '\n').encode(), 0o644)
     control = ('Package: %s\nVersion: %s\nArchitecture: all\nSection: misc\nPriority: optional\n'
